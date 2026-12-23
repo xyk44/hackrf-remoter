@@ -1,9 +1,3 @@
-"""Örnek 3: ISM 433 MHz Hızlı Kontrol ve Anlık Görüntü.
-
-430-440 MHz aralığına ayarlar, birkaç tarama sonrası en güçlü
-sinyali işaretler ve spektrum CSV çıktısını kaydeder.
-"""
-
 from pathlib import Path
 
 rf.clear_markers()

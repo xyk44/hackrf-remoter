@@ -1,5 +1,3 @@
-"""Satır numaralı ve Python sözdizimi renklendirmeli kod editörü."""
-
 from __future__ import annotations
 
 import keyword
@@ -31,7 +29,6 @@ def _fmt(color: str, bold: bool = False, italic: bool = False) -> QTextCharForma
 
 
 class PythonHighlighter(QSyntaxHighlighter):
-    """Koyu tema uyumlu hafif Python sözdizimi renklendirici."""
 
     def __init__(self, document) -> None:
         super().__init__(document)
@@ -127,7 +124,6 @@ class _LineNumberArea(QWidget):
 
 
 class CodeEditor(QPlainTextEdit):
-    """Satır numaralı, otomatik girintili Python kod editörü."""
 
     run_requested = Signal()
 
@@ -210,7 +206,6 @@ class CodeEditor(QPlainTextEdit):
         self.setExtraSelections(selections)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        # F5 veya Ctrl+Enter -> çalıştır
         if event.key() == Qt.Key.Key_F5 or (
             event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
             and (event.modifiers() & Qt.KeyboardModifier.ControlModifier)
@@ -218,12 +213,10 @@ class CodeEditor(QPlainTextEdit):
             self.run_requested.emit()
             return
 
-        # Tab -> 4 boşluk
         if event.key() == Qt.Key.Key_Tab and not (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
             self.insertPlainText("    ")
             return
 
-        # Enter -> otomatik girinti
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             cursor = self.textCursor()
             line_text = cursor.block().text()
@@ -237,7 +230,6 @@ class CodeEditor(QPlainTextEdit):
         super().keyPressEvent(event)
 
     def insert_snippet(self, snippet: str) -> None:
-        """İmlecin bulunduğu konuma kod parçası ekler."""
         cursor = self.textCursor()
         cursor.insertText(snippet)
         self.setTextCursor(cursor)

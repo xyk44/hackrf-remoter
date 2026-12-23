@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""RF Tool giriş noktası (Linux/Windows uyumlu)."""
 
 from __future__ import annotations
 
@@ -7,7 +6,6 @@ import signal
 import sys
 from pathlib import Path
 
-# Paket kökünü Python yoluna ekle
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -39,7 +37,6 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
     from gui.main_window import MainWindow
 
-    # Ctrl+C terminalden GUI'yi temiz kapatabilsin
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
     app = QApplication(sys.argv[:1])

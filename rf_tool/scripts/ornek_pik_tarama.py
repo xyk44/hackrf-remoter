@@ -1,9 +1,3 @@
-"""Örnek 1: Pik Tarama ve Grafik İşaretleyici.
-
-Aktif spektrumda belirlenen eşiğin üzerindeki en güçlü tepeleri bulur,
-konsola yazdırır ve canlı spektrum grafiğine sarı işaretçiler ekler.
-"""
-
 rf.clear_markers()
 durum = rf.status()
 print(f"Aktif mod: {durum['mode']} | Aralık: {durum['start_mhz']:.2f} - {durum['stop_mhz']:.2f} MHz")
@@ -12,7 +6,6 @@ if not durum["running"]:
     rf.start()
     rf.sleep(0.4)
 
-# Yeni bir tarama karesi bekle
 freqs, powers = rf.wait_sweep(timeout=5.0)
 taban = float(np.percentile(powers, 30))
 esik = taban + 12.0

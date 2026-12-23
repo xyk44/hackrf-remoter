@@ -1,5 +1,3 @@
-"""Terminalden HackRF bağlantısı, tekil teşhis ve headless çalıştırma araçları."""
-
 from __future__ import annotations
 
 import argparse
@@ -85,7 +83,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def run_check() -> int:
-    """Terminalde HackRF araçlarını ve bağlı cihazları raporlar."""
     print("=== RF Tool Sistem ve HackRF Kontrolü ===")
     bins = check_hackrf_binaries()
     for name, path in bins.items():
@@ -106,7 +103,6 @@ def run_check() -> int:
 
 
 def resolve_config(args: argparse.Namespace) -> RFConfig:
-    """Argümanlardan doğrulanmış RFConfig üretir; auto modunda donanımı yoklar."""
     mode = args.mode
     if mode == "auto":
         devices, _raw, _err = probe_hackrf_devices(timeout=3.0)
@@ -138,7 +134,6 @@ def print_command(cfg: RFConfig) -> None:
 
 
 def run_headless(cfg: RFConfig, script_path: Optional[Path], out_csv: Optional[str]) -> int:
-    """Qt GUI olmadan terminalden tek bir ölçüm/simülasyon veya script çalıştırır."""
     from backend.hackrf_driver import AcquisitionWorker
     from backend.models import RuntimeSnapshot
     from scripting.engine import RFScriptAPI, SharedRFState
