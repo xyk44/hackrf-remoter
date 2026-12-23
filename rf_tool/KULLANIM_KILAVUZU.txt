@@ -1,0 +1,410 @@
+================================================================================
+  RF TOOL v1.0.0 — KOMUT VE ARAYÜZ KULLANIM KILAVUZU
+  HackRF Spektrum Analizörü, Şelale (Waterfall) ve Python Script Stüdyosu
+  Platform: Windows & Linux  |  Kullanım Amacı: Yalnızca Alım (RX) ve Analiz
+================================================================================
+
+İÇİNDEKİLER
+--------------------------------------------------------------------------------
+  1. Genel Tanıtım ve Klasör Yapısı
+  2. Kurulum (Windows ve Linux)
+  3. Terminal (Komut Satırı) Kullanımı ve Tüm Parametreler
+  4. Arayüz (GUI) Kullanım Kılavuzu
+     4.1. Üst Menü Çubuğu
+     4.2. Sol Kontrol Paneli
+     4.3. "Spektrum & Script" Sekmesi ve Düzen Modları
+     4.4. Spektrum & Şelale (Waterfall) Alanı
+     4.5. Script Editörü ve Canlı Konsol
+     4.6. "Terminal & Teşhis" Sekmesi
+  5. Klavye Kısayolları
+  6. Python Script API Referansı (rf.*)
+  7. Hazır Örnek Scriptler
+  8. Sık Karşılaşılan Sorunlar ve Çözümleri
+
+
+================================================================================
+1. GENEL TANITIM VE KLASÖR YAPISI
+================================================================================
+RF Tool, HackRF cihazına (hackrf_info, hackrf_sweep, hackrf_transfer) bağlanıp
+gerçek zamanlı frekans spektrumu ve şelale (waterfall) grafiği izlemenizi, bant
+ölçümü yapmanızı, veri kaydetmenizi ve Python otomasyon scriptleri yazıp
+çalıştırmanızı sağlayan masaüstü aracıdır. HackRF bağlı değilken Simülasyon
+modu ile tüm özellikler test edilebilir.
+
+Klasör içeriği:
+  main.py                 -> Ana program giriş dosyası
+  cli.py                  -> Terminal argümanları, --check, --headless modları
+  run_windows.bat         -> Windows başlatıcı
+  install_windows.bat     -> Windows Python paket kurulumu
+  run.sh                  -> Linux başlatıcı
+  install.sh              -> Linux kurulum scripti
+  requirements.txt        -> Python bağımlılıkları (PySide6, pyqtgraph, numpy)
+  KULLANIM_KILAVUZU.txt   -> Bu kullanım kılavuzu
+  backend/                -> HackRF sürücü, DSP, FFT, veri modelleri
+  scripting/              -> Python script motoru ve rf API
+  gui/                    -> Arayüz bileşenleri
+  scripts/                -> Hazır örnek Python scriptleri
+
+
+================================================================================
+2. KURULUM (WINDOWS VE LINUX)
+================================================================================
+
+--- A) WINDOWS ---
+1. Python 3.10 veya üzeri kurulu ve PATH içinde olmalıdır.
+2. Python paketlerini kurmak için `install_windows.bat` dosyasını çalıştırın:
+     install_windows.bat
+3. HackRF komut satırı araçları (hackrf_info.exe, hackrf_sweep.exe,
+   hackrf_transfer.exe) için Radioconda veya PothosSDR önerilir.
+   NOT: Program `C:\radioconda\Library\bin` ve yaygın Windows dizinlerini
+   PATH ayarı gerektirmeden otomatik bulur.
+4. Cihazı kontrol edin:
+     run_windows.bat --check
+5. Arayüzü başlatın:
+     run_windows.bat
+
+--- B) LINUX (Debian / Ubuntu / Kali) ---
+1. HackRF sistem araçlarını kurun:
+     sudo apt update && sudo apt install -y hackrf libhackrf-dev python3-venv
+   (Arch Linux: sudo pacman -S hackrf python)
+   (Fedora:     sudo dnf install hackrf hackrf-devel python3)
+2. USB erişim izni için kullanıcınızı plugdev grubuna ekleyin:
+     sudo usermod -aG plugdev $USER
+   (Bu işlemden sonra oturumu kapatıp yeniden açın.)
+3. Proje klasöründe kurulumu çalıştırın:
+     cd rf_tool
+     chmod +x install.sh run.sh
+     ./install.sh
+4. Cihazı kontrol edin:
+     ./run.sh --check
+5. Arayüzü başlatın:
+     ./run.sh
+
+
+================================================================================
+3. TERMİNAL (KOMUT SATIRI) KULLANIMI VE TÜM PARAMETRELER
+================================================================================
+Windows'ta `run_windows.bat ...` veya `python main.py ...`,
+Linux'ta `./run.sh ...` veya `python3 main.py ...` şeklinde kullanılır.
+
+TÜM PARAMETRELER:
+  --help, -h               Yardım metnini gösterir.
+  --version                Uygulama sürümünü yazdırır (rf_tool 1.0.0).
+  --check, --info          hackrf_info ve kurulu araçları kontrol eder, çıkar.
+  --mode <mod>             Çalışma modu:
+                             auto  -> HackRF varsa sweep, yoksa sim (varsayılan)
+                             sweep -> Geniş bant hackrf_sweep modu
+                             iq    -> Dar bant hackrf_transfer IQ FFT modu
+                             sim   -> Donanımsız simülasyon (test sinyali)
+  --serial <SERİ_NO>       Birden fazla HackRF varsa kullanılacak cihaz serisi.
+  --start <MHz>            Sweep başlangıç frekansı (1 - 5999, varsayılan: 87.5).
+  --stop <MHz>             Sweep bitiş frekansı (2 - 6000, varsayılan: 108.0).
+  --bin-width <Hz>         Sweep frekans çözünürlüğü (2445 - 5000000, vars.: 100000).
+  --center <MHz>           IQ FFT merkez frekansı (1 - 6000, varsayılan: 100.0).
+  --sample-rate <MSPS>     IQ örnekleme hızı (2 - 20 MSPS, varsayılan: 2.0).
+  --fft-size <N>           IQ FFT boyutu: 512, 1024, 2048, 4096, 8192, 16384.
+  --window <TIP>           IQ FFT pencere tipi: hann, blackman, hamming, rect.
+  --lna <dB>               LNA kazancı (0 - 40 dB, 8'in katları, vars.: 24).
+  --vga <dB>               VGA kazancı (0 - 62 dB, 2'nin katları, vars.: 24).
+  --amp                    RF amplifikatörünü açar (+14 dB).
+  --autostart              GUI açılır açılmaz taramayı otomatik başlatır.
+  --script <DOSYA_YOLU>    Açılışta Script Editörüne yüklenecek .py dosyası.
+  --run-script             --script ile verilen dosyayı açılışta çalıştırır.
+  --headless               GUI açmadan terminalde tek ölçüm veya script çalıştırır.
+  --out-csv <DOSYA_YOLU>   --headless modda sonucu CSV olarak kaydeder.
+  --print-cmd              Oluşturulan hackrf terminal komutunu yazdırıp çıkar.
+
+ÖRNEK TERMİNAL KOMUTLARI:
+  # 1) Kurulu araçları ve bağlı HackRF cihazını kontrol et
+  python main.py --check
+
+  # 2) Uygulamayı otomatik modda aç (HackRF varsa canlı, yoksa simülasyon)
+  python main.py
+
+  # 3) FM radyo bandında (87.5 - 108 MHz) doğrudan canlı sweep başlat
+  python main.py --mode sweep --start 87.5 --stop 108 --bin-width 100000 --lna 24 --vga 24 --autostart
+
+  # 4) ISM 433 MHz bandında yüksek hassasiyetli canlı sweep
+  python main.py --mode sweep --start 430 --stop 440 --bin-width 50000 --lna 32 --vga 24 --amp --autostart
+
+  # 5) 100 MHz merkezde dar bant IQ FFT modu (Blackman pencere, 4096 FFT)
+  python main.py --mode iq --center 100.0 --sample-rate 2 --fft-size 4096 --window blackman --autostart
+
+  # 6) Donanım olmadan simülasyon modunda aç ve başlat
+  python main.py --mode sim --start 87.5 --stop 108 --autostart
+
+  # 7) Açılışta örnek scripti yükleyip otomatik çalıştır
+  python main.py --mode sweep --start 430 --stop 440 --script scripts/ornek_pik_tarama.py --run-script --autostart
+
+  # 8) Arayüz açmadan (headless) ölçüm al ve CSV dosyasına kaydet
+  python main.py --headless --mode sweep --start 88 --stop 108 --bin-width 250000 --out-csv fm_tarama.csv
+
+  # 9) Arayüz açmadan (headless) Python scripti çalıştır
+  python main.py --headless --mode sim --script scripts/ornek_pik_tarama.py
+
+  # 10) Arka planda çalıştırılacak ham hackrf komutunu görmek için
+  python main.py --mode sweep --start 87.5 --stop 108 --lna 24 --vga 24 --amp --print-cmd
+
+
+================================================================================
+4. ARAYÜZ (GUI) KULLANIM KILAVUZU
+================================================================================
+
+4.1. ÜST MENÜ ÇUBUĞU
+--------------------------------------------------------------------------------
+  Dosya
+    - Spektrum CSV Kaydet...         -> Aktif spektrum (+ varsa Max Hold) CSV olur.
+    - Spektrum JSON Kaydet...        -> Spektrum verisi + meta bilgiler JSON olur.
+    - Ekran Görüntüsü Kaydet (PNG).. -> Spektrum ve şelale görüntüsünü PNG kaydeder.
+    - Çıkış                          -> Çalışan script ve taramayı kapatıp çıkar.
+
+  HackRF
+    - Cihazları Tara (hackrf_info)   -> Bağlı cihazları yeniden algılar.
+    - Taramayı Başlat                -> Seçili modda veri alımını başlatır.
+    - Taramayı Durdur                -> Aktif taramayı durdurur.
+    - Ham I/Q Kaydet (RX)...         -> Merkez frekans, MSPS ve süre seçip arka
+                                        planda ham int8 I/Q dosyası kaydeder
+                                        (arayüz donmaz).
+
+  Yardım
+    - Hakkında                       -> Sürüm ve kısa bilgi penceresi.
+
+
+4.2. SOL KONTROL PANELİ
+--------------------------------------------------------------------------------
+Not: Tarama çalışırken frekans, çözünürlük, FFT, kazanç, cihaz veya mod
+değiştirirseniz 350 ms içinde yeni ayarlar otomatik olarak uygulanır.
+
+  Bağlantı & Mod
+    - HackRF Cihazı       -> Algılanan HackRF cihaz(lar)ı listesi.
+    - Cihazları Tara      -> USB'deki HackRF cihazlarını yeniden tarar.
+    - Çalışma Modu        -> "HackRF Sweep (Geniş Bant)",
+                             "HackRF IQ FFT (Dar Bant)",
+                             "Simülasyon (Test Sinyali)".
+    - Başlat / Durdur     -> Taramayı başlatır veya durdurur.
+
+  Frekans Ayarları
+    * Sweep / Simülasyon Modunda:
+      - Başlangıç (MHz)   -> Taramanın alt sınırı.
+      - Bitiş (MHz)       -> Taramanın üst sınırı (her zaman Başlangıçtan büyük
+                             kalacak şekilde otomatik korunur).
+      - Çözünürlük        -> 25 kHz ile 5 MHz arası bin genişliği.
+                             (Küçük değer = daha detaylı ama daha yavaş tarama.)
+    * IQ FFT Modunda:
+      - Merkez (MHz)      -> İncelenecek merkez frekans.
+      - Örnekleme (MSPS)  -> 2, 4, 8, 10, 12.5, 16 veya 20 MSPS.
+      - FFT Boyutu        -> 512, 1024, 2048, 4096 veya 8192 nokta.
+      - Pencere           -> Hann, Blackman, Hamming veya Rect.
+    * Hızlı Bantlar:
+      Tek tıkla hazır frekans aralıklarına geçer:
+      FM Radyo (87.5-108), Airband (118-137), VHF 144 (144-148),
+      ISM 433 (430-440), ISM 868 (863-870), GSM 900 (925-960),
+      ISM 2.4G (2400-2483.5), Geniş 1-6G (1-6000 MHz).
+
+  Kazanç (RX)
+    - LNA (0 - 40 dB)     -> Düşük gürültülü ön yükselteç (8 dB adımlı).
+    - VGA (0 - 62 dB)     -> Ara frekans/temel bant kazancı (2 dB adımlı).
+    - RF Amp (+14 dB)     -> Ek giriş yükselteci (güçlü sinyallerin olduğu
+                             ortamda aşırı yükleme/bozulma yapabileceği için
+                             gerekmedikçe kapalı tutulması önerilir).
+
+  İzler & Pik Tespiti
+    - Canlı İz (Mavi)     -> Anlık spektrum eğrisi.
+    - Max Hold (Sarı)     -> Şimdiye kadar görülen en yüksek güç izi.
+    - Min Hold (Gri)      -> Şimdiye kadar görülen en düşük güç izi.
+    - Ortalama (Yeşil)    -> EMA (üstel hareketli) ortalama izi.
+    - Otomatik Pik Etiketi-> En güçlü tepeleri üçgen ve MHz/dB etiketiyle işaretler.
+    - Pik Eşiği (dB)      -> Etiketlenecek minimum güç eşiği.
+    - Yumuşatma (1 - 9)   -> Gürültü dalgalanmasını azaltan hareketli ortalama.
+    - Max/Min Hold Sıfırla-> Max, Min ve Ortalama izlerini sıfırlar.
+
+  Kayıt & Dışa Aktar
+    - Spektrum CSV Kaydet -> Anlık spektrumu CSV olarak dışa aktarır.
+    - Grafik PNG Kaydet   -> Spektrum + şelale ekran görüntüsü kaydeder.
+    - Ham I/Q Kaydet (RX) -> Belirtilen merkez frekanstan ham .iq dosyası kaydeder.
+
+
+4.3. "SPEKTRUM & SCRIPT" SEKMESİ VE DÜZEN MODLARI
+--------------------------------------------------------------------------------
+Uygulama açıldığında hem spektrum analizi hem script yazma ekranı aynı sekmede
+yan yana gelir. Üstteki düzen çubuğu ile görünümü tek tıkla değiştirebilirsiniz:
+
+  - Paneli Gizle / Göster -> Sol kontrol panelini gizleyip ekrana yer açar.
+  - Yan Yana              -> Spektrum solda, Script sağda (varsayılan).
+  - Üst / Alt             -> Spektrum üstte, Script altta.
+  - Sadece Spektrum       -> Yalnızca spektrum ve şelale ekranı.
+  - Sadece Script         -> Yalnızca script editörü ve konsol.
+
+Ayrıca panellerin arasındaki çizgiyi fareyle sürükleyerek boyutları serbestçe
+ayarlayabilirsiniz.
+
+
+4.4. SPEKTRUM & ŞELALE (WATERFALL) ALANI
+--------------------------------------------------------------------------------
+Üst araç çubuğu:
+  - Harita             -> Şelale renk paleti (Turbo, Inferno, Viridis, Plasma,
+                          Gri Tonlama).
+  - Min / Max sürgüleri-> Spektrum Y ekseni ve şelale renk aralığı (dB).
+  - Oto dB             -> Canlı sinyalin gürültü tabanı ve tepesine göre Min/Max
+                          sürgülerini tek tıkla otomatik ayarlar.
+  - İşaretçileri Sil   -> Script tarafından eklenen işaretçileri temizler.
+  - Bant Bölgesi (A-B) -> Grafikte sürüklenebilir mavi ölçüm aralığı açar.
+                          Alt çubukta o aralığın ortalama gücü, SNR ve doluluk
+                          yüzdesini canlı gösterir.
+  - İmleç              -> Fare üzerindeki tam frekans (MHz) ve güç (dB) değeri.
+
+Grafik etkileşimi:
+  - Fare tekerleği ile yakınlaştır/uzaklaştır, sol tuşla sürükleyip kaydırın.
+  - Şelale (alttaki grafik) X ekseninde spektrumla senkronize hareket eder.
+
+Alt istatistik kutuları:
+  - Pik                -> En güçlü sinyalin frekansı (MHz) ve gücü (dB).
+  - Gürültü            -> Tahmini gürültü tabanı (dB).
+  - Bant A-B           -> Bant bölgesi açıksa ortalama, SNR ve % doluluk.
+  - Hız                -> Anlık yenileme hızı (kare/sn).
+
+
+4.5. SCRIPT EDİTÖRÜ VE CANLI KONSOL
+--------------------------------------------------------------------------------
+  Üst satır:
+    - Çalıştır (F5)    -> Editördeki Python kodunu arka planda çalıştırır.
+    - Durdur           -> Çalışan scripti güvenli şekilde durdurur.
+    - API              -> Sağda "rf API Referansı" panelini açar/kapatır.
+                          Listedeki bir satıra çift tıklamak kodu imlecin
+                          olduğu yere otomatik ekler.
+    - Örnekler kutusu  -> scripts/ klasöründeki hazır scriptleri açar.
+
+  İkinci satır:
+    - Yeni / Aç... / Kaydet / Farklı... -> Dosya işlemleri.
+    - Dosya adı etiketi (üzerine gelince tam dosya yolunu gösterir).
+
+  Editör özellikleri:
+    - Satır numaraları, Python sözdizimi renklendirme, otomatik girinti.
+    - Tab tuşu 4 boşluk ekler.
+
+  Alt bölüm (Script Konsolu):
+    - `print()` ve `rf.log()` çıktıları zaman damgalı ve renkli olarak akar.
+    - Sözdizimi ve çalışma zamanı hataları satır numarasıyla kırmızı görünür.
+    - "Konsolu Temizle" butonu konsol ekranını boşaltır.
+
+
+4.6. "TERMINAL & TEŞHİS" SEKMESİ
+--------------------------------------------------------------------------------
+  - Aktif Terminal Komutu -> Çalışan (veya çalışacak) tam hackrf_sweep /
+                             hackrf_transfer komutunu gösterir. "Kopyala" ile
+                             panoya alabilirsiniz.
+  - Hızlı Teşhis Butonları:
+      * hackrf_info            -> Bağlı cihaz bilgilerini ve firmware'i yazar.
+      * Araçları Kontrol Et    -> hackrf_info/sweep/transfer yollarını listeler.
+      * USB Cihazları (Windows)-> PnP üzerinden HackRF USB sürücüsünü sorgular.
+      * lsusb / id (Linux)     -> USB cihazlarını ve kullanıcı gruplarını yazar.
+      * Logları Temizle        -> Terminal log penceresini temizler.
+  - Canlı Sistem ve HackRF Terminal Çıktısı:
+      Alt süreçlerden gelen tüm bilgi/uyarı/hata satırları burada birikir.
+
+
+================================================================================
+5. KLAVYE KISAYOLLARI
+================================================================================
+  F5                  -> Scripti çalıştır
+  Ctrl + Enter        -> Scripti çalıştır
+  Ctrl + S            -> Açık scripti kaydet
+  Tab                 -> 4 boşluk ekle (otomatik girintileme)
+  Ctrl + C (terminal) -> Programı terminalden temiz şekilde kapat
+
+
+================================================================================
+6. PYTHON SCRIPT API REFERANSI (rf.*)
+================================================================================
+Script içinde `rf`, `np` (numpy), `math`, `time`, `SCRIPT_DIR` ve `print`
+doğrudan kullanıma hazırdır.
+
+  Durum ve Cihaz:
+    rf.status()                          -> Bağlantı, mod, frekans, kazanç dict'i
+    rf.devices()                         -> hackrf_info cihaz listesi
+    rf.log(*mesajlar)                    -> Konsola zaman damgalı bilgi yazar
+    rf.sleep(saniye)                     -> Durdur butonuna duyarlı bekleme
+    rf.should_stop()                     -> Durdur istendiyse True döner
+
+  Kontrol:
+    rf.set_range(start_mhz, stop_mhz, bin_width_hz=None)
+                                         -> Sweep aralığını günceller
+    rf.set_center(center_mhz, sample_rate_mhz=2.0)
+                                         -> IQ FFT merkez frekansını günceller
+    rf.set_gain(lna=None, vga=None, amp=None)
+                                         -> LNA/VGA/AMP kazançlarını günceller
+    rf.set_mode("sweep" | "iq" | "sim")  -> Çalışma modunu değiştirir
+    rf.start()                           -> Taramayı başlatır
+    rf.stop()                            -> Taramayı durdurur
+
+  Ölçüm ve Veri Okuma:
+    rf.get_spectrum()                    -> (freqs_mhz, powers_db) son kare
+    rf.wait_sweep(timeout=5.0)           -> Yeni tarama karesini bekler
+    rf.find_peaks(threshold_db=-65.0, max_peaks=10, min_sep_mhz=0.25)
+                                         -> Tepe listesi: [{'freq_mhz', 'power_db'}]
+    rf.measure_band(low_mhz, high_mhz, occ_margin_db=6.0)
+                                         -> {'low_mhz', 'high_mhz', 'peak_mhz',
+                                             'peak_db', 'avg_db', 'noise_db',
+                                             'snr_db', 'occupied_ratio'}
+
+  Grafik İşaretçileri:
+    rf.add_marker(freq_mhz, label="", color="#ffd166")
+                                         -> Canlı spektrum grafiğine çizgi/etiket
+    rf.clear_markers()                   -> Script işaretçilerini siler
+
+  Kayıt (Yalnızca RX):
+    rf.save_csv(dosya_yolu)              -> Spektrumu CSV dosyasına kaydeder
+    rf.save_json(dosya_yolu)             -> Spektrumu JSON dosyasına kaydeder
+    rf.capture_iq(dosya_yolu, freq_mhz, sample_rate_mhz=2.0, duration_s=1.0,
+                  lna_gain=24, vga_gain=24, amp_enabled=False)
+                                         -> Ham int8 I/Q alım kaydı yapar
+
+
+================================================================================
+7. HAZIR ÖRNEK SCRIPTLER (scripts/ KLASÖRÜ)
+================================================================================
+  ornek_pik_tarama.py     -> Aktif spektrumdaki en güçlü 8 sinyali bulur,
+                             konsola yazar ve grafiğe işaretçi ekler.
+  ornek_bant_izleyici.py  -> 87.5-108 MHz bandını 10 kez ölçüp pik, SNR ve
+                             doluluk oranını `~/rf_bant_log.csv` dosyasına yazar.
+  ornek_ism433_kayit.py   -> 430-440 MHz aralığına ayarlar, en güçlü sinyali
+                             işaretler ve `~/ism433_snapshot.csv` kaydeder.
+  ornek_iq_yakalama.py    -> Bağlı HackRF'den 433.92 MHz'te 1 sn ham I/Q
+                             dosyası (`~/iq_433_92mhz.iq`) kaydeder.
+
+
+================================================================================
+8. SIK KARŞILAŞILAN SORUNLAR VE ÇÖZÜMLERİ
+================================================================================
+1. "hackrf_info bulunamadı":
+   - Linux:   sudo apt install hackrf libhackrf-dev
+   - Windows: Radioconda veya PothosSDR kurun; araçlar `C:\radioconda\Library\bin`
+              dizininde varsa otomatik algılanır.
+
+2. Linux'ta USB erişim izni hatası (Permission denied):
+   - Kullanıcıyı plugdev grubuna ekleyin: sudo usermod -aG plugdev $USER
+   - Ardından oturumu kapatıp yeniden açın veya USB kablosunu çıkarıp takın.
+
+3. Windows'ta HackRF takılı ama görünmüyor:
+   - "Terminal & Teşhis" -> "USB Cihazları (HackRF)" ile aygıtı kontrol edin.
+   - WinUSB sürücüsü eksikse Zadig aracıyla HackRF One için WinUSB seçin.
+
+4. "hackrf_sweep" veya "hackrf_transfer" çalışırken IQ kaydı başlatamıyorum:
+   - HackRF aynı anda tek bir işlemle konuşabilir; program IQ kaydından önce
+     aktif taramayı otomatik durdurur. Başka bir SDR programı (SDR#, GNU Radio,
+     SDR++ vb.) açıksa kapatın.
+
+5. Grafik çok yukarıda veya çok aşağıda görünüyor:
+   - Spektrum araç çubuğundaki "Oto dB" butonuna basın veya Min/Max sürgülerini
+     ayarlayın.
+
+6. "Bant Bölgesi (A-B)" görünmüyor:
+   - Spektrum araç çubuğundaki "Bant Bölgesi (A-B)" kutucuğunu işaretleyin.
+
+7. Script donmuş gibi duruyor / uzun sürdü:
+   - "Durdur" butonuna basın. Döngülü scriptlerde `rf.sleep()` ve
+     `rf.should_stop()` kullanmak anında durdurmayı sağlar.
+
+================================================================================
+  RF Tool v1.0.0 — Tüm hakları kullanıcı projesine aittir. (Yalnızca RX/Analiz)
+================================================================================
