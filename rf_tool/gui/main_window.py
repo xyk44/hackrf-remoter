@@ -1,13 +1,15 @@
-"""Ana uygulama penceresi: kontrol paneli + Spektrum/Waterfall + Script Editörü + Terminal."""
-
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, QTimer
+import numpy as np
+
+from PySide6.QtCore import QIODevice, Qt, QTimer
 from PySide6.QtGui import QAction
+from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from backend.audio_worker import AudioDemodWorker
 from backend.dsp import export_spectrum_csv, export_spectrum_json
 from backend.hackrf_driver import (
     AcquisitionWorker,
@@ -50,6 +53,8 @@ from backend.models import (
     SpectrumFrame,
 )
 from scripting.engine import ScriptWorker, SharedRFState
+from .active_freqs_widget import ActiveFreqsWidget
+from .foxhunting_widget import FoxhuntingWidget
 from .script_widget import ScriptWidget
 from .spectrum_widget import SpectrumWidget
 from .terminal_widget import TerminalWidget
@@ -57,7 +62,6 @@ from .theme import DARK_STYLESHEET
 
 
 class IQCaptureDialog(QDialog):
-    """Ham int8 I/Q alım kaydı için basit diyalog."""
 
     def __init__(self, center_mhz: float, sample_rate_mhz: float, parent=None) -> None:
         super().__init__(parent)
@@ -94,7 +98,6 @@ class IQCaptureDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    """HackRF Spektrum Analizörü ve Script Stüdyosu ana penceresi."""
 
     def __init__(
         self,
@@ -114,8 +117,12 @@ class MainWindow(QMainWindow):
         self.acq_worker: Optional[AcquisitionWorker] = None
         self.script_worker: Optional[ScriptWorker] = None
         self.iq_worker: Optional[IQCaptureWorker] = None
+        self.audio_worker: Optional[AudioDemodWorker] = None
+        self.audio_sink: Optional[QAudioSink] = None
+        self.audio_io: Optional[QIODevice] = None
+        self._last_trigger_ts: float = 0.0
+        self._iq_silent: bool = False
 
-        # Çalışırken ayar değiştirildiğinde süreci spam'lemeden yeniden başlatır
         self._restart_timer = QTimer(self)
         self._restart_timer.setSingleShot(True)
         self._restart_timer.setInterval(350)
@@ -129,7 +136,6 @@ class MainWindow(QMainWindow):
         self._apply_config_to_ui(self._initial_cfg)
         self._refresh_devices(silent=True)
 
-        # CLI'den cihaz ve mod açıkça seçildiyse güncelle
         if self._initial_cfg.mode in ("sweep", "iq", "sim"):
             idx = self.mode_combo.findData(self._initial_cfg.mode)
             if idx >= 0:
@@ -162,9 +168,6 @@ class MainWindow(QMainWindow):
         if auto_start:
             QTimer.singleShot(150, self.start_acquisition)
 
-    # ------------------------------------------------------------------
-    # Menü & Arayüz İnşası
-    # ------------------------------------------------------------------
     def _build_menu(self) -> None:
         mb = self.menuBar()
 
@@ -209,10 +212,10 @@ class MainWindow(QMainWindow):
         main_layout.setContentsMargins(6, 6, 6, 6)
         main_layout.setSpacing(6)
 
-        # Ana çalışma sekmesi: Spektrum & Script aynı sekmede bölünmüş görünüm
         self.tabs = QTabWidget()
         self.spectrum_widget = SpectrumWidget()
         self.script_widget = ScriptWidget(self.scripts_dir)
+        self.foxhunting_widget = FoxhuntingWidget()
         self.terminal_widget = TerminalWidget()
 
         self.workspace_tab = QWidget()
@@ -220,7 +223,6 @@ class MainWindow(QMainWindow):
         ws_layout.setContentsMargins(4, 4, 4, 4)
         ws_layout.setSpacing(4)
 
-        # Düzen çubuğu
         ws_bar = QHBoxLayout()
         ws_bar.setSpacing(5)
         self.toggle_panel_btn = QPushButton("◧ Paneli Gizle")
@@ -248,6 +250,12 @@ class MainWindow(QMainWindow):
             ws_bar.addWidget(b)
         self.layout_h_btn.setChecked(True)
         ws_bar.addStretch(1)
+        self.toggle_freqs_btn = QPushButton("◨ Aktif Frekanslar")
+        self.toggle_freqs_btn.setCheckable(True)
+        self.toggle_freqs_btn.setChecked(True)
+        self.toggle_freqs_btn.setFixedHeight(26)
+        self.toggle_freqs_btn.toggled.connect(self._toggle_freqs_panel)
+        ws_bar.addWidget(self.toggle_freqs_btn)
         ws_layout.addLayout(ws_bar)
 
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -259,28 +267,40 @@ class MainWindow(QMainWindow):
         ws_layout.addWidget(self.workspace_splitter, 1)
 
         self.tabs.addTab(self.workspace_tab, "Spektrum && Script")
+        self.tabs.addTab(self.foxhunting_widget, "🦊 Foxhunting")
         self.tabs.addTab(self.terminal_widget, "Terminal && Teşhis")
         self.tabs.setMinimumWidth(640)
 
-        # Sol Kontrol Paneli (Kaydırılabilir & Gizlenebilir)
         self.control_scroll = QScrollArea()
         self.control_scroll.setWidgetResizable(True)
         self.control_scroll.setFixedWidth(286)
         self.control_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         panel = self._build_control_panel()
         self.control_scroll.setWidget(panel)
+        self.active_freqs_widget = ActiveFreqsWidget()
+        self.active_freqs_widget.mark_requested.connect(self._mark_frequency)
+        self.active_freqs_widget.focus_band_requested.connect(self._focus_band_on_frequency)
+        self.active_freqs_widget.focus_iq_requested.connect(self._focus_iq_on_frequency)
+        self.active_freqs_widget.capture_iq_requested.connect(
+            lambda f: self._open_iq_capture_dialog(center_override=f)
+        )
+        self.active_freqs_widget.foxhunt_requested.connect(self._send_to_foxhunting)
+        self.active_freqs_widget.frequency_selected.connect(self._on_active_freq_selected)
+        self.active_freqs_widget.listen_toggled.connect(self._on_listen_toggled)
+        self.active_freqs_widget.demod_mode_changed.connect(self._on_demod_mode_changed)
+        self.active_freqs_widget.volume_changed.connect(self._on_audio_volume_changed)
+
         main_layout.addWidget(self.control_scroll)
         main_layout.addWidget(self.tabs, 1)
+        main_layout.addWidget(self.active_freqs_widget)
 
         self.setCentralWidget(central)
 
-        # Durum Çubuğu
         self.conn_badge = QLabel("Hazır")
         self.conn_badge.setObjectName("badgeOff")
         self.statusBar().addPermanentWidget(self.conn_badge)
         self.statusBar().showMessage("HackRF kontrol edildiğinde simülasyon veya canlı mod seçebilirsiniz.")
 
-        # Script sinyalleri
         self.script_widget.run_script_requested.connect(self._start_script)
         self.script_widget.stop_script_requested.connect(self._stop_script)
 
@@ -291,7 +311,6 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(2, 0, 8, 4)
         layout.setSpacing(6)
 
-        # --- Bağlantı Grubu ---
         conn_box = QGroupBox("Bağlantı && Mod")
         cf = QVBoxLayout(conn_box)
         cf.setSpacing(6)
@@ -327,14 +346,12 @@ class MainWindow(QMainWindow):
         cf.addLayout(btn_row)
         layout.addWidget(conn_box)
 
-        # --- Frekans Grubu ---
         freq_box = QGroupBox("Frekans Ayarları")
         ff = QVBoxLayout(freq_box)
         ff.setSpacing(6)
 
         self.freq_stack = QStackedWidget()
 
-        # Sayfa 0: Sweep / Sim
         sweep_page = QWidget()
         sf = QFormLayout(sweep_page)
         sf.setContentsMargins(0, 0, 0, 0)
@@ -373,7 +390,6 @@ class MainWindow(QMainWindow):
         sf.addRow("Çözünürlük:", self.bin_combo)
         self.freq_stack.addWidget(sweep_page)
 
-        # Sayfa 1: IQ FFT
         iq_page = QWidget()
         iqf = QFormLayout(iq_page)
         iqf.setContentsMargins(0, 0, 0, 0)
@@ -409,7 +425,6 @@ class MainWindow(QMainWindow):
 
         ff.addWidget(self.freq_stack)
 
-        # Hızlı Bant Ön Ayarları
         preset_lbl = QLabel("Hızlı Bantlar:")
         preset_lbl.setStyleSheet("color: #93a4b7; font-size: 11px;")
         ff.addWidget(preset_lbl)
@@ -423,14 +438,13 @@ class MainWindow(QMainWindow):
         ff.addLayout(pg_grid)
         layout.addWidget(freq_box)
 
-        # --- Kazanç Grubu ---
         gain_box = QGroupBox("Kazanç (RX)")
         gf = QFormLayout(gain_box)
         gf.setSpacing(6)
 
         lna_row = QHBoxLayout()
         self.lna_slider = QSlider(Qt.Orientation.Horizontal)
-        self.lna_slider.setRange(0, 5)  # * 8 dB
+        self.lna_slider.setRange(0, 5)
         self.lna_slider.setValue(3)
         self.lna_val = QLabel("24 dB")
         self.lna_val.setFixedWidth(42)
@@ -441,7 +455,7 @@ class MainWindow(QMainWindow):
 
         vga_row = QHBoxLayout()
         self.vga_slider = QSlider(Qt.Orientation.Horizontal)
-        self.vga_slider.setRange(0, 31)  # * 2 dB
+        self.vga_slider.setRange(0, 31)
         self.vga_slider.setValue(12)
         self.vga_val = QLabel("24 dB")
         self.vga_val.setFixedWidth(42)
@@ -455,7 +469,6 @@ class MainWindow(QMainWindow):
         gf.addRow("", self.amp_chk)
         layout.addWidget(gain_box)
 
-        # --- İzler & Analiz ---
         dsp_box = QGroupBox("İzler && Pik Tespiti")
         df = QVBoxLayout(dsp_box)
         df.setSpacing(4)
@@ -500,7 +513,49 @@ class MainWindow(QMainWindow):
         df.addWidget(reset_hold_btn)
         layout.addWidget(dsp_box)
 
-        # --- Kayıt & Dışa Aktarım ---
+        trig_box = QGroupBox("Otomatik Tetikleme")
+        tf = QVBoxLayout(trig_box)
+        tf.setSpacing(4)
+
+        self.chk_trigger = QCheckBox("Eşik Geçilince Kaydet")
+        self.chk_trigger.setToolTip(
+            "Pik (veya Bant A-B açıksa bant içi pik) eşiği geçtiğinde otomatik kayıt alır"
+        )
+        self.chk_trigger.toggled.connect(self._on_trigger_toggled)
+        tf.addWidget(self.chk_trigger)
+
+        t_thr_row = QHBoxLayout()
+        t_thr_row.addWidget(QLabel("Eşik:"))
+        self.trig_thr_spin = QSpinBox()
+        self.trig_thr_spin.setRange(-120, 60)
+        self.trig_thr_spin.setValue(-55)
+        self.trig_thr_spin.setSuffix(" dB")
+        t_thr_row.addWidget(self.trig_thr_spin)
+        tf.addLayout(t_thr_row)
+
+        t_act_row = QHBoxLayout()
+        t_act_row.addWidget(QLabel("Eylem:"))
+        self.trig_action_combo = QComboBox()
+        self.trig_action_combo.addItem("CSV Kaydet", "csv")
+        self.trig_action_combo.addItem("Ham I/Q (2 sn)", "iq")
+        t_act_row.addWidget(self.trig_action_combo, 1)
+        tf.addLayout(t_act_row)
+
+        t_cd_row = QHBoxLayout()
+        t_cd_row.addWidget(QLabel("Bekleme:"))
+        self.trig_cooldown_spin = QSpinBox()
+        self.trig_cooldown_spin.setRange(2, 300)
+        self.trig_cooldown_spin.setValue(10)
+        self.trig_cooldown_spin.setSuffix(" sn")
+        t_cd_row.addWidget(self.trig_cooldown_spin)
+        tf.addLayout(t_cd_row)
+
+        self.trig_status_lbl = QLabel("Durum: Pasif")
+        self.trig_status_lbl.setStyleSheet("color: #93a4b7; font-size: 11px;")
+        self.trig_status_lbl.setWordWrap(True)
+        tf.addWidget(self.trig_status_lbl)
+        layout.addWidget(trig_box)
+
         exp_box = QGroupBox("Kayıt && Dışa Aktar")
         ef = QVBoxLayout(exp_box)
         ef.setSpacing(5)
@@ -521,6 +576,150 @@ class MainWindow(QMainWindow):
     def _toggle_side_panel(self, visible: bool) -> None:
         self.control_scroll.setVisible(visible)
         self.toggle_panel_btn.setText("◧ Paneli Gizle" if visible else "◧ Paneli Göster")
+
+    def _send_to_foxhunting(self, freq_mhz: float) -> None:
+        self.foxhunting_widget.set_target_frequency(freq_mhz)
+        self.tabs.setCurrentWidget(self.foxhunting_widget)
+        self.statusBar().showMessage(f"Foxhunting hedefi ayarlandı: {freq_mhz:.3f} MHz")
+
+    def _on_active_freq_selected(self, freq_mhz: Optional[float]) -> None:
+        if self.audio_worker is None or not self.audio_worker.isRunning():
+            self.spectrum_widget.set_tuned_frequency(freq_mhz, listening=False)
+
+    def _on_listen_toggled(self, start: bool, freq_mhz: float, demod_mode: str) -> None:
+        if not start:
+            self._stop_audio_playback()
+            self.statusBar().showMessage("Ses dinleme durduruldu.")
+            return
+
+        self._stop_audio_playback()
+        cfg = self.current_config()
+
+        if self.acq_worker is not None and self.acq_worker.isRunning():
+            self.stop_acquisition()
+            self.terminal_widget.append_log("info", "Ses dinleme için aktif tarama durduruldu.")
+
+        dev = QMediaDevices.defaultAudioOutput()
+        if dev.isNull():
+            self.terminal_widget.append_log("warn", "Ses çıkış cihazı bulunamadı.")
+        else:
+            fmt = QAudioFormat()
+            fmt.setSampleRate(AudioDemodWorker.AUDIO_RATE)
+            fmt.setChannelCount(1)
+            fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+            self.audio_sink = QAudioSink(dev, fmt, self)
+            self.audio_sink.setBufferSize(AudioDemodWorker.AUDIO_RATE * 2 // 2)
+            self.audio_sink.setVolume(float(self.active_freqs_widget.vol_slider.value()) / 100.0)
+            self.audio_io = self.audio_sink.start()
+
+        worker = AudioDemodWorker(cfg, freq_mhz=freq_mhz, demod_mode=demod_mode, parent=self)
+        worker.pcm_ready.connect(self._on_audio_pcm_ready)
+        worker.frame_ready.connect(self._on_audio_frame_ready)
+        worker.log_message.connect(self.terminal_widget.append_log)
+        worker.finished_with_error.connect(self._on_audio_error)
+        worker.finished.connect(self._on_audio_finished)
+        self.audio_worker = worker
+        worker.start()
+
+        self.spectrum_widget.set_tuned_frequency(freq_mhz, listening=True)
+        self.active_freqs_widget.set_listening_state(True)
+        self.statusBar().showMessage(f"Canlı ses dinleniyor: {freq_mhz:.3f} MHz ({demod_mode})")
+
+    def _on_audio_frame_ready(self, frame: SpectrumFrame) -> None:
+        self.shared_state.set_frame(frame)
+        self.spectrum_widget.update_frame(frame)
+        self.foxhunting_widget.update_spectrum(frame.freqs_mhz, frame.powers_db)
+
+    def _on_audio_pcm_ready(self, pcm: bytes) -> None:
+        if self.audio_io is not None and self.audio_sink is not None and pcm:
+            if self.audio_sink.bytesFree() >= len(pcm):
+                self.audio_io.write(pcm)
+
+    def _on_demod_mode_changed(self, mode: str) -> None:
+        if self.audio_worker is not None and self.audio_worker.isRunning():
+            self.audio_worker.set_demod_mode(mode)
+            self.statusBar().showMessage(f"Demodülasyon modu: {mode}")
+
+    def _on_audio_volume_changed(self, volume: float) -> None:
+        if self.audio_sink is not None:
+            self.audio_sink.setVolume(volume)
+
+    def _on_audio_error(self, msg: str) -> None:
+        self.statusBar().showMessage(msg)
+        QMessageBox.warning(self, "Ses Dinleme Hatası", msg)
+
+    def _on_audio_finished(self) -> None:
+        if self.sender() is not self.audio_worker:
+            return
+        self._stop_audio_playback()
+
+    def _stop_audio_playback(self) -> None:
+        if self.audio_worker is not None:
+            self.audio_worker.stop()
+            self.audio_worker.wait(600)
+            self.audio_worker = None
+        if self.audio_sink is not None:
+            self.audio_sink.reset()
+            self.audio_sink.stop()
+            self.audio_sink.deleteLater()
+            self.audio_sink = None
+        self.audio_io = None
+        self.active_freqs_widget.set_listening_state(False)
+        self.spectrum_widget.set_tuned_frequency(self.active_freqs_widget._selected_freq, listening=False)
+
+    def _toggle_freqs_panel(self, visible: bool) -> None:
+        self.active_freqs_widget.setVisible(visible)
+        self.toggle_freqs_btn.setText("◨ Aktif Frekanslar" if visible else "◨ Frekansları Göster")
+
+    def _mark_frequency(self, freq_mhz: float) -> None:
+        self.spectrum_widget.add_marker(freq_mhz, label=f"{freq_mhz:.3f} MHz")
+        self.statusBar().showMessage(f"İşaretçi eklendi: {freq_mhz:.3f} MHz")
+
+    def _focus_band_on_frequency(self, freq_mhz: float) -> None:
+        freqs = self.spectrum_widget.tracker.freqs_mhz
+        if freqs is not None and freqs.size > 1:
+            f0, f1 = float(freqs[0]), float(freqs[-1])
+            half_bw = max(0.15, min(1.0, (f1 - f0) * 0.04))
+            lo = max(f0, freq_mhz - half_bw)
+            hi = min(f1, freq_mhz + half_bw)
+        else:
+            lo = max(1.0, freq_mhz - 0.5)
+            hi = min(6000.0, freq_mhz + 0.5)
+        if not self.spectrum_widget.region_chk.isChecked():
+            self.spectrum_widget.region_chk.setChecked(True)
+        self.spectrum_widget.band_region.setRegion((lo, hi))
+        self.spectrum_widget.set_tuned_frequency(freq_mhz, listening=False)
+        self.statusBar().showMessage(f"Bant A-B odaklandı: {freq_mhz:.3f} MHz ({lo:.2f}–{hi:.2f} MHz)")
+
+    def _focus_iq_on_frequency(self, freq_mhz: float) -> None:
+        was_running = self.acq_worker is not None and self.acq_worker.isRunning()
+        self._restart_timer.stop()
+        self.center_spin.blockSignals(True)
+        self.center_spin.setValue(max(1.0, min(6000.0, freq_mhz)))
+        self.center_spin.blockSignals(False)
+
+        if self.devices:
+            idx = self.mode_combo.findData("iq")
+            if idx >= 0:
+                self.mode_combo.setCurrentIndex(idx)
+            self.statusBar().showMessage(f"IQ FFT odaklandı: {freq_mhz:.3f} MHz")
+        else:
+            lo = max(1.0, freq_mhz - 1.0)
+            hi = min(6000.0, freq_mhz + 1.0)
+            self.start_spin.blockSignals(True)
+            self.stop_spin.blockSignals(True)
+            self.start_spin.setValue(lo)
+            self.stop_spin.setValue(hi)
+            self.start_spin.blockSignals(False)
+            self.stop_spin.blockSignals(False)
+            self.statusBar().showMessage(f"Simülasyon dar bant odaklandı: {lo:.2f}–{hi:.2f} MHz")
+
+        self._sync_command_preview()
+        self.spectrum_widget.set_tuned_frequency(freq_mhz, listening=False)
+        if was_running:
+            self.restart_acquisition()
+        else:
+            self.start_acquisition()
 
     def _set_workspace_layout(self, mode: str) -> None:
         for btn, key in (
@@ -550,9 +749,6 @@ class MainWindow(QMainWindow):
             self.spectrum_widget.setVisible(False)
             self.script_widget.setVisible(True)
 
-    # ------------------------------------------------------------------
-    # Yapılandırma Yardımcıları
-    # ------------------------------------------------------------------
     def current_config(self) -> RFConfig:
         mode = self.mode_combo.currentData() or "sim"
         serial = self.device_combo.currentData()
@@ -697,9 +893,6 @@ class MainWindow(QMainWindow):
             smoothing_kernel=k,
         )
 
-    # ------------------------------------------------------------------
-    # Cihaz Tarama & Veri Toplama
-    # ------------------------------------------------------------------
     def _refresh_devices(self, silent: bool = False) -> None:
         devices, raw, err = probe_hackrf_devices()
         self.devices = devices
@@ -770,6 +963,8 @@ class MainWindow(QMainWindow):
 
     def stop_acquisition(self) -> None:
         self._restart_timer.stop()
+        self.foxhunting_widget.stop_audio()
+        self._stop_audio_playback()
         worker = self.acq_worker
         self.acq_worker = None
         if worker is not None:
@@ -781,7 +976,9 @@ class MainWindow(QMainWindow):
                 pass
             if worker.isRunning():
                 worker.stop()
-                worker.wait(2500)
+                if not worker.wait(700):
+                    worker.terminate()
+                    worker.wait(200)
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         if self.devices:
@@ -796,7 +993,95 @@ class MainWindow(QMainWindow):
 
     def _on_frame_ready(self, frame: SpectrumFrame) -> None:
         self.shared_state.set_frame(frame)
-        self.spectrum_widget.update_frame(frame)
+        if self.tabs.currentWidget() is self.workspace_tab:
+            self.spectrum_widget.update_frame(frame)
+            disp_f = self.spectrum_widget.tracker.freqs_mhz
+            disp_p = self.spectrum_widget.tracker.live_db
+            if disp_f is not None and disp_p is not None:
+                band = (
+                    self.spectrum_widget.band_region.getRegion()
+                    if self.spectrum_widget.region_chk.isChecked()
+                    else None
+                )
+                self.active_freqs_widget.update_spectrum(
+                    disp_f,
+                    disp_p,
+                    threshold_db=float(self.peak_thr_spin.value()),
+                    band_bounds=band,
+                )
+                self.foxhunting_widget.update_spectrum(disp_f, disp_p)
+        else:
+            self.foxhunting_widget.update_spectrum(frame.freqs_mhz, frame.powers_db)
+        if self.chk_trigger.isChecked():
+            self._check_auto_trigger()
+
+    def _on_trigger_toggled(self, checked: bool) -> None:
+        self.trig_status_lbl.setText("Durum: İzleniyor..." if checked else "Durum: Pasif")
+
+    def _check_auto_trigger(self) -> None:
+        freqs = self.spectrum_widget.tracker.freqs_mhz
+        powers = self.spectrum_widget.tracker.live_db
+        if freqs is None or powers is None or powers.size == 0:
+            return
+
+        now = time.monotonic()
+        if now - self._last_trigger_ts < float(self.trig_cooldown_spin.value()):
+            return
+
+        if self.spectrum_widget.region_chk.isChecked():
+            lo, hi = self.spectrum_widget.band_region.getRegion()
+            if lo > hi:
+                lo, hi = hi, lo
+            mask = (freqs >= lo) & (freqs <= hi)
+            if not np.any(mask):
+                return
+            sub_f = freqs[mask]
+            sub_p = powers[mask]
+        else:
+            sub_f = freqs
+            sub_p = powers
+
+        idx = int(np.argmax(sub_p))
+        peak_db = float(sub_p[idx])
+        peak_mhz = float(sub_f[idx])
+        thr = float(self.trig_thr_spin.value())
+        if peak_db < thr:
+            return
+
+        self._last_trigger_ts = now
+        captures_dir = self.scripts_dir.parent / "captures"
+        captures_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        action = self.trig_action_combo.currentData()
+        cfg = self.current_config()
+
+        if action == "iq" and cfg.mode != "sim" and self.iq_worker is None:
+            out_iq = captures_dir / f"trig_{stamp}_{peak_mhz:.3f}MHz.iq"
+            cap_cfg = RFConfig(
+                mode="iq",
+                serial=cfg.serial,
+                center_mhz=peak_mhz,
+                sample_rate_mhz=cfg.sample_rate_mhz,
+                lna_gain=cfg.lna_gain,
+                vga_gain=cfg.vga_gain,
+                amp_enabled=cfg.amp_enabled,
+            )
+            if self.acq_worker is not None and self.acq_worker.isRunning():
+                self.stop_acquisition()
+            self._iq_silent = True
+            worker = IQCaptureWorker(cap_cfg, out_iq, duration_s=2.0, parent=self)
+            worker.finished_capture.connect(self._on_iq_capture_finished)
+            self.iq_worker = worker
+            worker.start()
+            msg = f"Tetik ({peak_mhz:.3f} MHz, {peak_db:.1f} dB) -> IQ kaydı: {out_iq.name}"
+        else:
+            out_csv = captures_dir / f"trig_{stamp}_{peak_mhz:.3f}MHz.csv"
+            export_spectrum_csv(out_csv, freqs, powers, self.spectrum_widget.tracker.max_hold_db)
+            msg = f"Tetik ({peak_mhz:.3f} MHz, {peak_db:.1f} dB) -> CSV: {out_csv.name}"
+
+        self.trig_status_lbl.setText(f"Son: {datetime.now().strftime('%H:%M:%S')} | {peak_mhz:.3f} MHz ({peak_db:.1f} dB)")
+        self.terminal_widget.append_log("sys", msg)
+        self.statusBar().showMessage(msg)
 
     def _on_acq_error(self, msg: str) -> None:
         if self.sender() is not self.acq_worker:
@@ -812,9 +1097,6 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(False)
         self._sync_shared_snapshot()
 
-    # ------------------------------------------------------------------
-    # Script Çalıştırma
-    # ------------------------------------------------------------------
     def _start_script(self, code: str, file_path: str) -> None:
         if self.script_worker is not None and self.script_worker.isRunning():
             self.script_widget.append_log("warn", "Zaten çalışan bir script var.")
@@ -924,9 +1206,6 @@ class MainWindow(QMainWindow):
         elif name == "clear_markers":
             self.spectrum_widget.clear_markers()
 
-    # ------------------------------------------------------------------
-    # Dışa Aktarım & Diyaloglar
-    # ------------------------------------------------------------------
     def _export_csv_dialog(self) -> None:
         freqs = self.spectrum_widget.tracker.freqs_mhz
         powers = self.spectrum_widget.tracker.live_db
@@ -964,12 +1243,13 @@ class MainWindow(QMainWindow):
             out = self.spectrum_widget.save_screenshot(path)
             self.terminal_widget.append_log("sys", f"Ekran görüntüsü kaydedildi: {out}")
 
-    def _open_iq_capture_dialog(self) -> None:
+    def _open_iq_capture_dialog(self, _checked: bool = False, center_override: Optional[float] = None) -> None:
         if self.iq_worker is not None and self.iq_worker.isRunning():
             QMessageBox.information(self, "IQ Kaydı", "Zaten devam eden bir IQ kaydı var.")
             return
         cfg = self.current_config()
-        dlg = IQCaptureDialog(cfg.center_mhz, cfg.sample_rate_mhz, parent=self)
+        init_center = center_override if center_override is not None else cfg.center_mhz
+        dlg = IQCaptureDialog(init_center, cfg.sample_rate_mhz, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         default = str(Path.home() / f"iq_{dlg.freq_spin.value():.2f}MHz.iq")
@@ -998,12 +1278,15 @@ class MainWindow(QMainWindow):
         self.start_btn.setEnabled(False)
         self._set_badge("ok", "IQ Kaydediliyor...")
 
+        self._iq_silent = False
         worker = IQCaptureWorker(cap_cfg, file_path, duration_s=duration, parent=self)
         worker.finished_capture.connect(self._on_iq_capture_finished)
         self.iq_worker = worker
         worker.start()
 
     def _on_iq_capture_finished(self, ok: bool, msg: str) -> None:
+        silent = self._iq_silent
+        self._iq_silent = False
         self.iq_worker = None
         self.start_btn.setEnabled(True)
         self.terminal_widget.append_log("sys" if ok else "error", msg)
@@ -1012,10 +1295,11 @@ class MainWindow(QMainWindow):
             self._set_badge("ok", f"HackRF Bağlı ({len(self.devices)})")
         else:
             self._set_badge("off", "Hazır")
-        if ok:
-            QMessageBox.information(self, "IQ Kaydı Tamamlandı", msg)
-        else:
-            QMessageBox.warning(self, "IQ Kaydı Hatası", msg)
+        if not silent:
+            if ok:
+                QMessageBox.information(self, "IQ Kaydı Tamamlandı", msg)
+            else:
+                QMessageBox.warning(self, "IQ Kaydı Hatası", msg)
 
     def _show_about(self) -> None:
         QMessageBox.about(
@@ -1037,5 +1321,7 @@ class MainWindow(QMainWindow):
         if self.iq_worker is not None and self.iq_worker.isRunning():
             self.iq_worker.stop()
             self.iq_worker.wait(2000)
+        self._stop_audio_playback()
+        self.foxhunting_widget.stop_audio()
         self.stop_acquisition()
         super().closeEvent(event)

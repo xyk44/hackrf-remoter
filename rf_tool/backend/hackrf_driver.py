@@ -1,5 +1,3 @@
-"""HackRF terminal araçları (hackrf_info, hackrf_sweep, hackrf_transfer) sarmalayıcısı ve simülasyon motoru."""
-
 from __future__ import annotations
 
 import math
@@ -31,7 +29,6 @@ _WINDOWS_EXTRA_PATHS = [
 
 
 def find_hackrf_tool(name: str) -> Optional[str]:
-    """`PATH` içinde ve Windows'ta yaygın Radioconda/PothosSDR dizinlerinde aracı arar."""
     found = shutil.which(name)
     if found:
         return found
@@ -45,14 +42,12 @@ def find_hackrf_tool(name: str) -> Optional[str]:
 
 
 def _creation_flags() -> int:
-    """Windows'ta GUI içinden alt süreç başlatırken siyah konsol penceresi açılmasını engeller."""
     if sys.platform.startswith("win"):
         return int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return 0
 
 
 def _subprocess_env(exe_path: str) -> Dict[str, str]:
-    """Windows'ta DLL'lerin (hackrf-0.dll, libusb) bulunması için araç dizinini PATH başına ekler."""
     env = os.environ.copy()
     exe_dir = str(Path(exe_path).parent)
     current_path = env.get("PATH", "")
@@ -62,7 +57,6 @@ def _subprocess_env(exe_path: str) -> Dict[str, str]:
 
 
 def check_hackrf_binaries() -> Dict[str, Optional[str]]:
-    """Sistemde kurulu HackRF komut satırı araçlarını kontrol eder."""
     return {
         "hackrf_info": find_hackrf_tool("hackrf_info"),
         "hackrf_sweep": find_hackrf_tool("hackrf_sweep"),
@@ -71,7 +65,6 @@ def check_hackrf_binaries() -> Dict[str, Optional[str]]:
 
 
 def parse_hackrf_info(output: str) -> List[HackRFDevice]:
-    """`hackrf_info` çıktısını HackRFDevice listesine ayrıştırır."""
     devices: List[HackRFDevice] = []
     if not output:
         return devices
@@ -100,11 +93,6 @@ def parse_hackrf_info(output: str) -> List[HackRFDevice]:
 
 
 def probe_hackrf_devices(timeout: float = 5.0) -> Tuple[List[HackRFDevice], str, Optional[str]]:
-    """Bağlı HackRF cihazlarını terminalde `hackrf_info` ile tarar.
-
-    Returns:
-        (devices, raw_output, error_message)
-    """
     exe = find_hackrf_tool("hackrf_info")
     if not exe:
         return (
@@ -146,7 +134,6 @@ def probe_hackrf_devices(timeout: float = 5.0) -> Tuple[List[HackRFDevice], str,
 
 
 def build_sweep_command(cfg: RFConfig) -> List[str]:
-    """`hackrf_sweep` komut dizisini üretir."""
     c = cfg.sanitized()
     start_int = int(math.floor(c.start_mhz))
     stop_int = int(math.ceil(c.stop_mhz))
@@ -171,7 +158,6 @@ def build_sweep_command(cfg: RFConfig) -> List[str]:
 
 
 def build_iq_command(cfg: RFConfig, output_path: str = "-") -> List[str]:
-    """`hackrf_transfer` alım (RX) komut dizisini üretir."""
     c = cfg.sanitized()
     freq_hz = int(round(c.center_mhz * 1e6))
     sr_hz = int(round(c.sample_rate_mhz * 1e6))
@@ -196,14 +182,12 @@ def build_iq_command(cfg: RFConfig, output_path: str = "-") -> List[str]:
 
 
 def format_command(cmd: List[str]) -> str:
-    """Komut dizisini terminalde kopyalanabilir metne dönüştürür."""
     if sys.platform.startswith("win"):
         return subprocess.list2cmdline(cmd)
     return " ".join(shlex.quote(part) for part in cmd)
 
 
 class IQCaptureWorker(QThread):
-    """GUI'yi dondurmadan arka planda ham int8 I/Q alım kaydı yapar."""
 
     finished_capture = Signal(bool, str)
 
@@ -233,7 +217,6 @@ def capture_iq_file(
     duration_s: float = 1.0,
     stop_event: Optional[threading.Event] = None,
 ) -> Tuple[bool, str]:
-    """Belirtilen süre boyunca `hackrf_transfer -r` ile ham int8 I/Q dosyası kaydeder."""
     exe = find_hackrf_tool("hackrf_transfer")
     if not exe:
         return False, "`hackrf_transfer` bulunamadı. Linux'ta: sudo apt install hackrf"
@@ -281,10 +264,9 @@ def capture_iq_file(
 
 
 class AcquisitionWorker(QThread):
-    """Arka planda HackRF Sweep, HackRF IQ FFT veya Simülasyon verisi üreten iş parçacığı."""
 
-    frame_ready = Signal(object)  # SpectrumFrame
-    log_message = Signal(str, str)  # (level, message)
+    frame_ready = Signal(object)
+    log_message = Signal(str, str)
     status_changed = Signal(str)
     command_changed = Signal(str)
     finished_with_error = Signal(str)
@@ -296,7 +278,6 @@ class AcquisitionWorker(QThread):
         self._proc: Optional[subprocess.Popen] = None
 
     def stop(self) -> None:
-        """Çalışan iş parçacığını ve varsa alt süreci güvenli şekilde sonlandırır."""
         self._stop_event.set()
         proc = self._proc
         if proc is not None and proc.poll() is None:
@@ -313,9 +294,6 @@ class AcquisitionWorker(QThread):
         else:
             self._run_sim()
 
-    # ------------------------------------------------------------------
-    # HackRF Sweep Modu
-    # ------------------------------------------------------------------
     def _run_sweep(self) -> None:
         exe = find_hackrf_tool("hackrf_sweep")
         if not exe:
@@ -347,7 +325,6 @@ class AcquisitionWorker(QThread):
             self.finished_with_error.emit(msg)
             return
 
-        # stderr dinleyici thread
         def _drain_stderr(pipe) -> None:
             for line in iter(pipe.readline, ""):
                 txt = line.strip()
@@ -393,7 +370,6 @@ class AcquisitionWorker(QThread):
                 if db_vals.size == 0 or bin_w <= 0:
                     continue
 
-                # Yeni tarama başlangıcı algılama
                 if last_hz_low is not None and hz_low < last_hz_low:
                     sweep_seen = True
                     now = time.monotonic()
@@ -414,7 +390,6 @@ class AcquisitionWorker(QThread):
                 last_hz_low = hz_low
 
                 seg_freqs = hz_low + (np.arange(db_vals.size, dtype=np.float64) + 0.5) * bin_w
-                # Eğer hz_high verildiyse aralık dışı örnekleri kırp
                 mask = (seg_freqs >= start_hz) & (seg_freqs <= stop_hz) & (seg_freqs <= hz_high + bin_w)
                 if not np.any(mask):
                     continue
@@ -426,7 +401,6 @@ class AcquisitionWorker(QThread):
                 grid[idx] = db_vals[mask]
                 filled[idx] = True
 
-                # İlk tarama henüz sarmadıysa bile periyodik önizleme gönder
                 if not sweep_seen and np.any(filled):
                     now = time.monotonic()
                     if now - last_emit >= 0.2:
@@ -451,9 +425,6 @@ class AcquisitionWorker(QThread):
             self.finished_with_error.emit(msg)
         self.status_changed.emit("Durduruldu")
 
-    # ------------------------------------------------------------------
-    # HackRF IQ / Dar Bant FFT Modu
-    # ------------------------------------------------------------------
     def _run_iq(self) -> None:
         exe = find_hackrf_tool("hackrf_transfer")
         if not exe:
@@ -540,9 +511,6 @@ class AcquisitionWorker(QThread):
             self.finished_with_error.emit(msg)
         self.status_changed.emit("Durduruldu")
 
-    # ------------------------------------------------------------------
-    # Simülasyon Modu (Donanım olmadan test için)
-    # ------------------------------------------------------------------
     def _run_sim(self) -> None:
         self.command_changed.emit("# Simülasyon Modu (Gerçek HackRF bağlı değil)")
         self.status_changed.emit("Simülasyon aktif")
@@ -562,7 +530,6 @@ class AcquisitionWorker(QThread):
         freqs_mhz = np.linspace(f_start, f_stop, num_bins, dtype=np.float64)
         gain_offset = (self.config.lna_gain * 0.25) + (self.config.vga_gain * 0.15) + (10.0 if self.config.amp_enabled else 0.0)
 
-        # Frekans aralığına göre gerçekçi sabit taşıyıcılar
         span = f_stop - f_start
         carriers = [
             (f_start + span * 0.14, 24.0, span * 0.008),
@@ -579,7 +546,6 @@ class AcquisitionWorker(QThread):
             base_floor = -92.0 + gain_offset * 0.35
             powers = base_floor + rng.normal(0.0, 2.2, size=num_bins).astype(np.float32)
 
-            # Hafif eğimli taban gürültü
             powers += (1.5 * np.sin(np.linspace(0, 3.0 * np.pi, num_bins))).astype(np.float32)
 
             for i, (cf, amp, bw) in enumerate(carriers):
@@ -588,7 +554,6 @@ class AcquisitionWorker(QThread):
                 dist = (freqs_mhz - (cf + drift)) / max(bw, 1e-4)
                 powers += (amp * mod * np.exp(-0.5 * dist * dist)).astype(np.float32)
 
-            # Periyodik burst / hopping sinyali
             if (int(elapsed * 2.0) % 3) != 0:
                 hop_pos = f_start + span * (0.2 + 0.6 * ((math.sin(elapsed * 0.8) + 1.0) * 0.5))
                 dist = (freqs_mhz - hop_pos) / max(span * 0.006, 1e-4)

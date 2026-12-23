@@ -1,5 +1,3 @@
-"""Spektrum analizi, FFT, pik tespiti ve izleme (trace) yardımcı fonksiyonları."""
-
 from __future__ import annotations
 
 import csv
@@ -13,7 +11,6 @@ from .models import BandStats, PeakInfo
 
 
 def make_window(name: str, size: int) -> np.ndarray:
-    """Verilen pencere tipine göre FFT pencere dizisi döndürür."""
     if name == "blackman":
         return np.blackman(size).astype(np.float32)
     if name == "hamming":
@@ -28,13 +25,12 @@ def iq_bytes_to_psd_db(
     fft_size: int,
     window: np.ndarray,
 ) -> Optional[np.ndarray]:
-    """HackRF int8 interleaved I/Q verisini dBFS güç spektrumuna çevirir."""
     needed = fft_size * 2
     if len(raw_bytes) < needed:
         return None
     samples = np.frombuffer(raw_bytes[:needed], dtype=np.int8).astype(np.float32) / 128.0
     iq = samples[0::2] + 1j * samples[1::2]
-    iq = iq - np.mean(iq)  # DC offset bastırma
+    iq = iq - np.mean(iq)
     win_power = float(np.sum(window ** 2))
     spectrum = np.fft.fftshift(np.fft.fft(iq * window, n=fft_size))
     mag_sq = (np.abs(spectrum) ** 2) / max(win_power * fft_size, 1e-12)
@@ -42,7 +38,6 @@ def iq_bytes_to_psd_db(
 
 
 def estimate_noise_floor(powers_db: np.ndarray) -> float:
-    """Medyan tabanlı sağlam gürültü tabanı tahmini."""
     if powers_db.size == 0:
         return -120.0
     return float(np.percentile(powers_db, 30))
@@ -55,7 +50,6 @@ def find_peaks(
     max_peaks: int = 8,
     min_sep_mhz: float = 0.25,
 ) -> List[PeakInfo]:
-    """Yerel maksimumları tespit eder ve güç sırasına göre en fazla `max_peaks` döndürür."""
     n = powers_db.size
     if n < 3 or freqs_mhz.size != n:
         return []
@@ -66,7 +60,6 @@ def find_peaks(
     if indices.size == 0:
         return []
 
-    # Güç değerine göre azalan sırala
     order = np.argsort(powers_db[indices])[::-1]
     selected: List[PeakInfo] = []
     for idx in indices[order]:
@@ -86,7 +79,6 @@ def measure_band(
     high_mhz: float,
     occ_margin_db: float = 6.0,
 ) -> Optional[BandStats]:
-    """Seçilen frekans aralığı için pik, ortalama, gürültü tabanı ve doluluk oranı hesaplar."""
     if freqs_mhz.size == 0 or powers_db.size == 0:
         return None
     lo, hi = (low_mhz, high_mhz) if low_mhz <= high_mhz else (high_mhz, low_mhz)
@@ -100,7 +92,6 @@ def measure_band(
     peak_mhz = float(band_f[peak_idx])
     peak_db = float(band_p[peak_idx])
 
-    # Lineer alanda ortalama güç
     lin = np.power(10.0, band_p / 10.0)
     avg_db = float(10.0 * np.log10(max(float(np.mean(lin)), 1e-12)))
 
@@ -121,7 +112,6 @@ def measure_band(
 
 
 def smooth_trace(powers_db: np.ndarray, kernel_size: int) -> np.ndarray:
-    """Basit hareketli ortalama yumuşatma."""
     k = int(kernel_size)
     if k <= 1 or powers_db.size < k:
         return powers_db
@@ -132,7 +122,6 @@ def smooth_trace(powers_db: np.ndarray, kernel_size: int) -> np.ndarray:
 
 
 class TraceTracker:
-    """Canlı, Max-Hold, Min-Hold ve EMA ortalama izlerini yönetir."""
 
     def __init__(self, ema_alpha: float = 0.2) -> None:
         self.ema_alpha = ema_alpha
@@ -141,6 +130,26 @@ class TraceTracker:
         self.max_hold_db: Optional[np.ndarray] = None
         self.min_hold_db: Optional[np.ndarray] = None
         self.avg_db: Optional[np.ndarray] = None
+        self.baseline_freqs_mhz: Optional[np.ndarray] = None
+        self.baseline_db: Optional[np.ndarray] = None
+
+    def set_baseline(self, freqs_mhz: np.ndarray, powers_db: np.ndarray) -> None:
+        self.baseline_freqs_mhz = freqs_mhz.astype(np.float64, copy=True)
+        self.baseline_db = powers_db.astype(np.float32, copy=True)
+
+    def clear_baseline(self) -> None:
+        self.baseline_freqs_mhz = None
+        self.baseline_db = None
+
+    def get_baseline_for(self, freqs_mhz: np.ndarray) -> Optional[np.ndarray]:
+        if self.baseline_db is None or self.baseline_freqs_mhz is None or freqs_mhz.size == 0:
+            return None
+        if (
+            self.baseline_freqs_mhz.shape == freqs_mhz.shape
+            and np.allclose(self.baseline_freqs_mhz[[0, -1]], freqs_mhz[[0, -1]], atol=1e-3)
+        ):
+            return self.baseline_db
+        return np.interp(freqs_mhz, self.baseline_freqs_mhz, self.baseline_db).astype(np.float32)
 
     def reset_holds(self) -> None:
         self.max_hold_db = None
@@ -189,7 +198,6 @@ def export_spectrum_csv(
     powers_db: np.ndarray,
     max_hold_db: Optional[np.ndarray] = None,
 ) -> Path:
-    """Spektrum verisini CSV olarak kaydeder."""
     out = Path(path).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", newline="", encoding="utf-8") as fh:
@@ -211,7 +219,6 @@ def export_spectrum_json(
     powers_db: np.ndarray,
     metadata: Optional[Dict[str, object]] = None,
 ) -> Path:
-    """Spektrum verisini JSON olarak kaydeder."""
     out = Path(path).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -224,11 +231,9 @@ def export_spectrum_json(
 
 
 def resample_to_width(values: np.ndarray, width: int) -> np.ndarray:
-    """Waterfall için diziyi sabit sütun genişliğine max-binning veya interpolasyonla uyarlar."""
     if values.size == width:
         return values.astype(np.float32, copy=False)
     if values.size > width:
-        # Pikleri kaybetmemek için blok maksimum
         edges = np.linspace(0, values.size, width + 1, dtype=np.int64)
         out = np.empty(width, dtype=np.float32)
         for i in range(width):
@@ -238,3 +243,75 @@ def resample_to_width(values: np.ndarray, width: int) -> np.ndarray:
     xp = np.linspace(0.0, 1.0, values.size)
     x = np.linspace(0.0, 1.0, width)
     return np.interp(x, xp, values).astype(np.float32)
+
+
+def demodulate_iq_to_audio(
+    raw_bytes: bytes,
+    sample_rate_hz: float = 2_000_000.0,
+    demod_mode: str = "NFM",
+    audio_rate_hz: int = 48_000,
+    offset_hz: float = 250_000.0,
+    prev_sample: complex = 0j,
+    phase_acc: float = 0.0,
+) -> Tuple[bytes, complex, float]:
+    n_iq = len(raw_bytes) // 2
+    if n_iq < 64:
+        return b"", prev_sample, phase_acc
+
+    samples = np.frombuffer(raw_bytes[: n_iq * 2], dtype=np.int8).astype(np.float32) / 128.0
+    iq = samples[0::2] + 1j * samples[1::2]
+
+    if offset_hz != 0.0:
+        t = np.arange(iq.size, dtype=np.float64)
+        phases = phase_acc - 2.0 * np.pi * offset_hz * t / sample_rate_hz
+        iq = iq * np.exp(1j * phases).astype(np.complex64)
+        phase_acc = float((phase_acc - 2.0 * np.pi * offset_hz * iq.size / sample_rate_hz) % (2.0 * np.pi))
+
+    mode = demod_mode.upper()
+    if mode == "WFM":
+        dec1 = max(1, int(round(sample_rate_hz / 250_000.0)))
+        usable = (iq.size // dec1) * dec1
+        if usable == 0:
+            return b"", prev_sample, phase_acc
+        ch = iq[:usable].reshape(-1, dec1).mean(axis=1)
+        ch_rate = sample_rate_hz / dec1
+
+        ext = np.concatenate(([prev_sample], ch))
+        prev_sample = complex(ch[-1])
+        audio = np.angle(ext[1:] * np.conj(ext[:-1])).astype(np.float32)
+        audio = audio * 0.6
+    elif mode == "AM":
+        dec1 = max(1, int(round(sample_rate_hz / 48_000.0)))
+        usable = (iq.size // dec1) * dec1
+        if usable == 0:
+            return b"", prev_sample, phase_acc
+        ch = iq[:usable].reshape(-1, dec1).mean(axis=1)
+        ch_rate = sample_rate_hz / dec1
+        prev_sample = complex(ch[-1])
+
+        env = np.abs(ch).astype(np.float32)
+        env = env - float(np.mean(env))
+        peak = max(float(np.max(np.abs(env))), 1e-4)
+        audio = (env / peak) * 0.6
+    else:
+        dec1 = max(1, int(round(sample_rate_hz / 50_000.0)))
+        usable = (iq.size // dec1) * dec1
+        if usable == 0:
+            return b"", prev_sample, phase_acc
+        ch = iq[:usable].reshape(-1, dec1).mean(axis=1)
+        ch_rate = sample_rate_hz / dec1
+
+        ext = np.concatenate(([prev_sample], ch))
+        prev_sample = complex(ch[-1])
+        audio = np.angle(ext[1:] * np.conj(ext[:-1])).astype(np.float32)
+        audio = audio - float(np.mean(audio))
+        audio = audio * 1.4
+
+    out_len = max(1, int(round(audio.size * audio_rate_hz / ch_rate)))
+    if out_len != audio.size:
+        xp = np.linspace(0.0, 1.0, audio.size)
+        x = np.linspace(0.0, 1.0, out_len)
+        audio = np.interp(x, xp, audio).astype(np.float32)
+
+    pcm = np.clip(audio * 32767.0, -32767.0, 32767.0).astype(np.int16)
+    return pcm.tobytes(), prev_sample, phase_acc

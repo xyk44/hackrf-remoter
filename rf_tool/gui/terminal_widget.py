@@ -1,5 +1,3 @@
-"""Terminal & HackRF Teşhis sekmesi."""
-
 from __future__ import annotations
 
 import shutil
@@ -25,7 +23,6 @@ from backend.hackrf_driver import _creation_flags, _subprocess_env, find_hackrf_
 
 
 class TerminalWidget(QWidget):
-    """Aktif HackRF terminal komutunu, cihaz teşhis çıktısını ve ham logları gösterir."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -40,7 +37,6 @@ class TerminalWidget(QWidget):
         mono.setFamilies(["JetBrains Mono", "DejaVu Sans Mono", "Consolas", "monospace"])
         mono.setPointSize(9)
 
-        # Aktif Terminal Komutu
         cmd_box = QGroupBox("Aktif Terminal Komutu")
         cmd_layout = QHBoxLayout(cmd_box)
         self.cmd_edit = QLineEdit()
@@ -53,7 +49,6 @@ class TerminalWidget(QWidget):
         cmd_layout.addWidget(copy_btn)
         root.addWidget(cmd_box)
 
-        # Hızlı Teşhis Araçları (platforma duyarlı)
         is_win = sys.platform.startswith("win")
         diag_title = "HackRF & Windows Teşhis Araçları" if is_win else "HackRF & Linux Teşhis Araçları"
         diag_box = QGroupBox(diag_title)
@@ -110,7 +105,6 @@ class TerminalWidget(QWidget):
         diag_layout.addWidget(tip)
         root.addWidget(diag_box)
 
-        # Log Görünümü
         log_label = QLabel("Canlı Sistem ve HackRF Terminal Çıktısı")
         log_label.setStyleSheet("color: #7dd3fc; font-weight: 600;")
         root.addWidget(log_label)

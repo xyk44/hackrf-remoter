@@ -1,5 +1,3 @@
-"""Waterfall spektrogramı için renk haritaları (256x3 uint8 LUT)."""
-
 from __future__ import annotations
 
 from typing import Dict, List
@@ -57,5 +55,4 @@ COLORMAPS: Dict[str, np.ndarray] = {
 
 
 def get_colormap(name: str) -> np.ndarray:
-    """Seçilen ada göre 256x3 uint8 RGB LUT döndürür."""
     return COLORMAPS.get(name, COLORMAPS["Turbo"])

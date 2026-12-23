@@ -1,5 +1,3 @@
-"""Modern koyu RF laboratuvar teması (QSS)."""
-
 DARK_STYLESHEET = """
 QMainWindow, QWidget {
     background-color: #11161d;

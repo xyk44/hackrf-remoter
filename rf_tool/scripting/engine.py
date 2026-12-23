@@ -1,5 +1,3 @@
-"""Script motoru ve Python otomasyon API'si (`rf`)."""
-
 from __future__ import annotations
 
 import builtins
@@ -20,11 +18,10 @@ from backend.models import RFConfig, RuntimeSnapshot, SpectrumFrame
 
 
 class ScriptStopped(Exception):
-    """Kullanıcı script çalışmasını durdurduğunda fırlatılır."""
+    pass
 
 
 class SharedRFState:
-    """GUI thread ile script thread arasında thread-safe veri paylaşımı."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -70,7 +67,6 @@ class SharedRFState:
 
 
 class RFScriptAPI:
-    """Kullanıcı scriptlerine `rf` adıyla sunulan otomasyon arayüzü."""
 
     def __init__(
         self,
@@ -84,9 +80,7 @@ class RFScriptAPI:
         self._emit_log = emit_log
         self._emit_command = emit_command
 
-    # -- Durum & Yardımcılar --
     def should_stop(self) -> bool:
-        """Kullanıcı Durdur butonuna bastıysa True döner."""
         return self._stop_event.is_set()
 
     def _check_stop(self) -> None:
@@ -94,19 +88,16 @@ class RFScriptAPI:
             raise ScriptStopped("Script kullanıcı tarafından durduruldu.")
 
     def log(self, *args: Any) -> None:
-        """Script konsoluna zaman damgalı mesaj yazar."""
         msg = " ".join(str(a) for a in args)
         self._emit_log("info", msg)
 
     def sleep(self, seconds: float) -> None:
-        """Durdur butonuna duyarlı bekleme fonksiyonu."""
         end = time.monotonic() + max(0.0, float(seconds))
         while time.monotonic() < end:
             self._check_stop()
             time.sleep(min(0.05, max(0.0, end - time.monotonic())))
 
     def status(self) -> Dict[str, Any]:
-        """Aktif RF durumu, mod, frekans aralığı ve kazançları dict olarak döner."""
         s = self._state.get_snapshot()
         return {
             "connected": s.connected,
@@ -125,7 +116,6 @@ class RFScriptAPI:
         }
 
     def devices(self) -> List[Dict[str, str]]:
-        """`hackrf_info` ile bağlı HackRF cihazlarını listeler."""
         found, _raw, err = probe_hackrf_devices()
         if err:
             self._emit_log("warn", err)
@@ -139,9 +129,7 @@ class RFScriptAPI:
             for d in found
         ]
 
-    # -- Kontrol (GUI'ye sinyal gönderir) --
     def set_range(self, start_mhz: float, stop_mhz: float, bin_width_hz: Optional[int] = None) -> None:
-        """Sweep frekans aralığını (MHz) günceller."""
         self._check_stop()
         payload: Dict[str, Any] = {"start_mhz": float(start_mhz), "stop_mhz": float(stop_mhz)}
         if bin_width_hz is not None:
@@ -149,7 +137,6 @@ class RFScriptAPI:
         self._emit_command("set_range", payload)
 
     def set_center(self, center_mhz: float, sample_rate_mhz: float = 2.0) -> None:
-        """IQ FFT modu merkez frekans ve örnekleme hızını günceller."""
         self._check_stop()
         self._emit_command(
             "set_center",
@@ -162,7 +149,6 @@ class RFScriptAPI:
         vga: Optional[int] = None,
         amp: Optional[bool] = None,
     ) -> None:
-        """LNA (0-40, adım 8), VGA (0-62, adım 2) ve AMP ayarlarını günceller."""
         self._check_stop()
         payload: Dict[str, Any] = {}
         if lna is not None:
@@ -174,23 +160,19 @@ class RFScriptAPI:
         self._emit_command("set_gain", payload)
 
     def set_mode(self, mode: str) -> None:
-        """Çalışma modunu değiştirir: 'sweep', 'iq' veya 'sim'."""
         self._check_stop()
         if mode not in ("sweep", "iq", "sim"):
             raise ValueError("mode 'sweep', 'iq' veya 'sim' olmalıdır.")
         self._emit_command("set_mode", {"mode": mode})
 
     def start(self) -> None:
-        """Spektrum taramasını başlatır."""
         self._check_stop()
         self._emit_command("start", {})
 
     def stop(self) -> None:
-        """Spektrum taramasını durdurur."""
         self._emit_command("stop", {})
 
     def add_marker(self, freq_mhz: float, label: str = "", color: str = "#ffd166") -> None:
-        """Canlı spektrum grafiğine işaretçi (marker) ekler."""
         self._check_stop()
         self._emit_command(
             "add_marker",
@@ -198,12 +180,9 @@ class RFScriptAPI:
         )
 
     def clear_markers(self) -> None:
-        """Script tarafından eklenen işaretçileri temizler."""
         self._emit_command("clear_markers", {})
 
-    # -- Veri Okuma & Analiz --
     def get_spectrum(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
-        """Son spektrum karesini `(freqs_mhz, powers_db)` numpy dizileri olarak döner."""
         self._check_stop()
         _seq, frame = self._state.get_frame()
         if frame is None:
@@ -211,7 +190,6 @@ class RFScriptAPI:
         return frame.freqs_mhz.copy(), frame.powers_db.copy()
 
     def wait_sweep(self, timeout: float = 5.0) -> Tuple[np.ndarray, np.ndarray]:
-        """Bir sonraki yeni spektrum karesini bekler ve `(freqs_mhz, powers_db)` döner."""
         self._check_stop()
         seq, _ = self._state.get_frame()
         frame = self._state.wait_for_frame(seq, timeout=timeout, stop_event=self._stop_event)
@@ -226,7 +204,6 @@ class RFScriptAPI:
         max_peaks: int = 10,
         min_sep_mhz: float = 0.25,
     ) -> List[Dict[str, float]]:
-        """Güncel spektrumda eşik üstü tepeleri bulur."""
         freqs, powers = self.get_spectrum()
         if freqs is None or powers is None:
             return []
@@ -234,7 +211,6 @@ class RFScriptAPI:
         return [{"freq_mhz": round(p.freq_mhz, 5), "power_db": round(p.power_db, 2)} for p in peaks]
 
     def measure_band(self, low_mhz: float, high_mhz: float, occ_margin_db: float = 6.0) -> Optional[Dict[str, float]]:
-        """Belirtilen frekans bandındaki pik, ortalama güç, SNR ve doluluk oranını ölçer."""
         freqs, powers = self.get_spectrum()
         if freqs is None or powers is None:
             return None
@@ -252,9 +228,7 @@ class RFScriptAPI:
             "occupied_ratio": round(stats.occupied_ratio, 4),
         }
 
-    # -- Kayıt / Dışa Aktarım (yalnızca RX) --
     def save_csv(self, path: str) -> str:
-        """Güncel spektrum verisini CSV dosyasına kaydeder."""
         freqs, powers = self.get_spectrum()
         if freqs is None or powers is None:
             raise RuntimeError("Kaydedilecek spektrum verisi yok.")
@@ -263,7 +237,6 @@ class RFScriptAPI:
         return str(out)
 
     def save_json(self, path: str) -> str:
-        """Güncel spektrum verisini JSON dosyasına kaydeder."""
         freqs, powers = self.get_spectrum()
         if freqs is None or powers is None:
             raise RuntimeError("Kaydedilecek spektrum verisi yok.")
@@ -287,7 +260,6 @@ class RFScriptAPI:
         vga_gain: int = 24,
         amp_enabled: bool = False,
     ) -> bool:
-        """HackRF üzerinden ham int8 I/Q alım kaydı (RX) yapar."""
         self._check_stop()
         snap = self._state.get_snapshot()
         cfg = RFConfig(
@@ -306,7 +278,6 @@ class RFScriptAPI:
 
 
 class _ConsoleStream(io.TextIOBase):
-    """print() çıktılarını gerçek zamanlı satır bazlı script konsoluna yönlendirir."""
 
     def __init__(self, level: str, emit_fn: Callable[[str, str], None]) -> None:
         super().__init__()
@@ -330,11 +301,10 @@ class _ConsoleStream(io.TextIOBase):
 
 
 class ScriptWorker(QThread):
-    """Kullanıcı Python scriptini arka plan iş parçacığında çalıştırır."""
 
-    log_message = Signal(str, str)  # (level, message)
-    rf_command = Signal(str, object)  # (command_name, payload_dict)
-    run_finished = Signal(bool, str)  # (success, summary)
+    log_message = Signal(str, str)
+    rf_command = Signal(str, object)
+    run_finished = Signal(bool, str)
 
     def __init__(
         self,
@@ -369,7 +339,6 @@ class ScriptWorker(QThread):
             emit_command=lambda name, payload: self.rf_command.emit(name, payload),
         )
 
-        # Çalışma dizini script dosyasının klasörü olsun
         base_dir = str(Path(self.script_path).parent) if self.script_path else str(Path.cwd())
         script_globals: Dict[str, Any] = {
             "__name__": "__main__",
@@ -415,7 +384,6 @@ class ScriptWorker(QThread):
             self.run_finished.emit(False, str(exc))
 
 
-# Script editörü yan panelinde gösterilen hızlı API referansı
 API_REFERENCE: List[Tuple[str, str]] = [
     ("rf.status()", "Bağlantı, mod, frekans ve kazanç bilgilerini döner"),
     ("rf.devices()", "hackrf_info ile bağlı cihazları listeler"),

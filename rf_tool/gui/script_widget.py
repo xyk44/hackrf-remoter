@@ -1,5 +1,3 @@
-"""Python Script Editörü, Örnek Scriptler, API Referansı ve Canlı Konsol."""
-
 from __future__ import annotations
 
 from datetime import datetime
@@ -52,9 +50,8 @@ for i, p in enumerate(pikler, start=1):
 
 
 class ScriptWidget(QWidget):
-    """Entegre script geliştirme ve çalıştırma sekmesi."""
 
-    run_script_requested = Signal(str, str)  # (code, file_path)
+    run_script_requested = Signal(str, str)
     stop_script_requested = Signal()
 
     def __init__(self, scripts_dir: Path, parent=None) -> None:
@@ -73,7 +70,6 @@ class ScriptWidget(QWidget):
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
 
-        # Araç çubuğu (bölünmüş görünümde taşmayan kompakt 2 satır)
         tb = QHBoxLayout()
         tb.setSpacing(5)
 
@@ -117,7 +113,6 @@ class ScriptWidget(QWidget):
             btn.setFixedHeight(26)
             tb2.addWidget(btn)
 
-        # Dosya başlık satırı (uzun yolların pencereyi genişletmesini önle)
         self.file_label = QLabel("<kaydedilmemiş>")
         self.file_label.setStyleSheet("color: #93a4b7; font-size: 11px;")
         self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -125,7 +120,6 @@ class ScriptWidget(QWidget):
         tb2.addWidget(self.file_label, 1)
         root.addLayout(tb2)
 
-        # Ana dikey splitter: Üstte (Editör + API), Altta Konsol
         vsplit = QSplitter(Qt.Orientation.Vertical)
 
         hsplit = QSplitter(Qt.Orientation.Horizontal)
@@ -133,7 +127,6 @@ class ScriptWidget(QWidget):
         self.editor.run_requested.connect(self._emit_run)
         hsplit.addWidget(self.editor)
 
-        # Sağ API referans paneli (varsayılan gizli, API butonu ile açılır)
         self.api_panel = QWidget()
         api_layout = QVBoxLayout(self.api_panel)
         api_layout.setContentsMargins(6, 0, 0, 0)
@@ -164,7 +157,6 @@ class ScriptWidget(QWidget):
 
         vsplit.addWidget(hsplit)
 
-        # Alt Konsol
         console_box = QWidget()
         console_layout = QVBoxLayout(console_box)
         console_layout.setContentsMargins(0, 4, 0, 0)

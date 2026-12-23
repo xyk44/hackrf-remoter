@@ -1,5 +1,3 @@
-"""Veri modelleri ve varsayılan yapılandırma sabitleri."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -7,7 +5,6 @@ from typing import List, Optional
 
 import numpy as np
 
-# HackRF donanım sınırları
 HACKRF_MIN_FREQ_MHZ = 1.0
 HACKRF_MAX_FREQ_MHZ = 6000.0
 HACKRF_LNA_MIN = 0
@@ -19,7 +16,6 @@ HACKRF_VGA_STEP = 2
 HACKRF_MIN_BIN_WIDTH_HZ = 2445
 HACKRF_MAX_BIN_WIDTH_HZ = 5_000_000
 
-# Hızlı frekans bant ön ayarları: (etiket, başlangıç_mhz, bitiş_mhz, bin_width_hz)
 BAND_PRESETS = [
     ("FM Radyo", 87.5, 108.0, 100_000),
     ("Airband", 118.0, 137.0, 100_000),
@@ -34,7 +30,6 @@ BAND_PRESETS = [
 
 @dataclass
 class HackRFDevice:
-    """`hackrf_info` çıktısından ayrıştırılan tek bir HackRF cihazı."""
 
     index: int = 0
     serial: str = ""
@@ -51,29 +46,24 @@ class HackRFDevice:
 
 @dataclass
 class RFConfig:
-    """Aktif tarama / alım yapılandırması."""
 
-    mode: str = "sim"  # "sweep" | "iq" | "sim"
+    mode: str = "sim"
     serial: Optional[str] = None
 
-    # Sweep parametreleri
     start_mhz: float = 87.5
     stop_mhz: float = 108.0
     bin_width_hz: int = 100_000
 
-    # IQ (dar bant FFT) parametreleri
     center_mhz: float = 100.0
     sample_rate_mhz: float = 2.0
     fft_size: int = 2048
     fft_window: str = "hann"
 
-    # Kazanç ayarları
-    lna_gain: int = 24  # 0..40, 8 dB adım
-    vga_gain: int = 24  # 0..62, 2 dB adım
+    lna_gain: int = 24
+    vga_gain: int = 24
     amp_enabled: bool = False
 
     def sanitized(self) -> "RFConfig":
-        """HackRF sınırlarına göre doğrulanmış bir kopya döndürür."""
         start = max(HACKRF_MIN_FREQ_MHZ, min(HACKRF_MAX_FREQ_MHZ - 1.0, float(self.start_mhz)))
         stop = max(start + 0.5, min(HACKRF_MAX_FREQ_MHZ, float(self.stop_mhz)))
         bin_w = max(HACKRF_MIN_BIN_WIDTH_HZ, min(HACKRF_MAX_BIN_WIDTH_HZ, int(self.bin_width_hz)))
@@ -108,17 +98,15 @@ class RFConfig:
 
 @dataclass
 class SpectrumFrame:
-    """Tek bir spektrum tarama karesi."""
 
     freqs_mhz: np.ndarray
     powers_db: np.ndarray
     timestamp: float
-    source: str = "sim"  # "sweep" | "iq" | "sim"
+    source: str = "sim"
 
 
 @dataclass
 class PeakInfo:
-    """Tespit edilen spektrum tepesi."""
 
     freq_mhz: float
     power_db: float
@@ -127,7 +115,6 @@ class PeakInfo:
 
 @dataclass
 class BandStats:
-    """Belirli bir frekans bandına ait ölçüm istatistikleri."""
 
     low_mhz: float
     high_mhz: float
@@ -136,12 +123,11 @@ class BandStats:
     avg_db: float
     noise_db: float
     snr_db: float
-    occupied_ratio: float  # 0.0 - 1.0
+    occupied_ratio: float
 
 
 @dataclass
 class Marker:
-    """Grafik üzerinde kullanıcı veya script tarafından eklenen işaretçi."""
 
     freq_mhz: float
     label: str = ""
@@ -151,7 +137,6 @@ class Marker:
 
 @dataclass
 class RuntimeSnapshot:
-    """Script motoruna sunulan thread-safe durum özeti."""
 
     connected: bool = False
     running: bool = False

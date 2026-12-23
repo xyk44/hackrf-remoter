@@ -1,9 +1,3 @@
-"""Örnek 2: Bant Doluluk İzleyici (CSV Loglama).
-
-Belirtilen frekans bandını 10 döngü boyunca ölçer, SNR ve doluluk
-oranını konsola yazar ve sonuçları CSV dosyasına kaydeder.
-"""
-
 import csv
 from datetime import datetime
 from pathlib import Path
