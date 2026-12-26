@@ -287,6 +287,12 @@ class ActiveFreqsWidget(QWidget):
                     last_seen=now,
                 )
 
+        if len(self._entries) > 150:
+            weakest = sorted(self._entries.items(), key=lambda kv: (kv[1].last_seen, kv[1].max_db))
+            for k, _v in weakest[: len(self._entries) - 150]:
+                if k != self._selected_freq:
+                    del self._entries[k]
+
         if now - self._last_ui_update < 0.25:
             return
         self._last_ui_update = now
