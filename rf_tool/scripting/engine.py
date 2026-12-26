@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins
+import ctypes
 import io
 import math
 import threading
@@ -318,11 +319,19 @@ class ScriptWorker(QThread):
         self.shared_state = shared_state
         self.script_path = script_path
         self._stop_event = threading.Event()
+        self._py_tid: Optional[int] = None
 
     def stop(self) -> None:
         self._stop_event.set()
+        tid = self._py_tid
+        if tid is not None:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(
+                ctypes.c_ulong(tid),
+                ctypes.py_object(ScriptStopped),
+            )
 
     def run(self) -> None:
+        self._py_tid = threading.get_ident()
         stdout_stream = _ConsoleStream("stdout", self.log_message.emit)
         stderr_stream = _ConsoleStream("error", self.log_message.emit)
 
@@ -339,16 +348,33 @@ class ScriptWorker(QThread):
             emit_command=lambda name, payload: self.rf_command.emit(name, payload),
         )
 
+        class _InterruptibleTime:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(time, name)
+
+            def sleep(self, seconds: float) -> None:
+                api.sleep(seconds)
+
+        interruptible_time = _InterruptibleTime()
+
+        def _custom_import(name: str, globals=None, locals=None, fromlist=(), level: int = 0):
+            if name == "time" and not fromlist:
+                return interruptible_time
+            return builtins.__import__(name, globals, locals, fromlist, level)
+
+        safe_builtins = dict(vars(builtins))
+        safe_builtins["__import__"] = _custom_import
+
         base_dir = str(Path(self.script_path).parent) if self.script_path else str(Path.cwd())
         script_globals: Dict[str, Any] = {
             "__name__": "__main__",
             "__file__": self.script_path or "<editör>",
-            "__builtins__": builtins,
+            "__builtins__": safe_builtins,
             "print": _safe_print,
             "rf": api,
             "np": np,
             "math": math,
-            "time": time,
+            "time": interruptible_time,
             "SCRIPT_DIR": Path(base_dir),
         }
 
@@ -382,6 +408,8 @@ class ScriptWorker(QThread):
                 stderr_stream.write(line + "\n")
             stderr_stream.flush()
             self.run_finished.emit(False, str(exc))
+        finally:
+            self._py_tid = None
 
 
 API_REFERENCE: List[Tuple[str, str]] = [

@@ -47,6 +47,7 @@ class SpectrumWidget(QWidget):
         self._wf_data = np.full((self.WF_HISTORY, self.WF_WIDTH), -100.0, dtype=np.float32)
         self._wf_freq_range: Optional[tuple] = None
         self._frame_times: deque[float] = deque(maxlen=30)
+        self._last_render_ts: float = 0.0
 
         self.show_live = True
         self.show_max = True
@@ -475,6 +476,10 @@ class SpectrumWidget(QWidget):
             or abs(self._wf_freq_range[0] - f0) > 0.05
             or abs(self._wf_freq_range[1] - f1) > 0.05
         )
+        if not range_changed and (now - self._last_render_ts < 0.045):
+            self.tracker.update(freqs, powers)
+            return
+        self._last_render_ts = now
         if range_changed:
             self._wf_freq_range = (f0, f1)
             self._wf_data.fill(float(self.min_db_slider.value()))
