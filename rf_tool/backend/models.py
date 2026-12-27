@@ -27,6 +27,58 @@ BAND_PRESETS = [
     ("Geniş 1-6G", 1.0, 6000.0, 2_000_000),
 ]
 
+BAND_CATEGORIES = [
+    (
+        "Kamu & Telsiz",
+        [
+            ("Polis / Emniyet (VHF)", 148.0, 174.0, 25_000, "NFM", None),
+            ("Polis / Kamu (UHF 406)", 406.0, 430.0, 25_000, "NFM", None),
+            ("Polis / LMR (UHF 450)", 450.0, 470.0, 25_000, "NFM", None),
+            ("TETRA Acil / Kamu (AB/TR)", 380.0, 400.0, 25_000, "NFM", None),
+            ("Ambulans / İtfaiye (VHF)", 150.0, 174.0, 25_000, "NFM", None),
+            ("Ambulans / İtfaiye (UHF)", 440.0, 470.0, 25_000, "NFM", None),
+            ("PMR446 (El Telsizi)", 446.0, 446.2, 5_000, "NFM", 446.00625),
+            ("FRS / GMRS (ABD)", 462.5, 467.8, 10_000, "NFM", None),
+            ("CB Halk Bandı (27 MHz)", 26.96, 27.41, 5_000, "AM", 27.065),
+            ("Amatör 2m (VHF)", 144.0, 146.0, 10_000, "NFM", 145.500),
+            ("Amatör 70cm (UHF)", 430.0, 440.0, 25_000, "NFM", 433.500),
+        ],
+    ),
+    (
+        "Havacılık",
+        [
+            ("Kule / ATC Ses (Sivil)", 118.0, 137.0, 25_000, "AM", None),
+            ("Acil Havacılık (Guard)", 121.0, 122.0, 10_000, "AM", 121.500),
+            ("Askeri Havacılık (UHF)", 225.0, 400.0, 100_000, "AM", 243.000),
+            ("ACARS Veri / Telemetri", 131.0, 132.0, 10_000, "AM", 131.550),
+            ("ADS-B Radar (1090 MHz)", 1088.0, 1092.0, 50_000, "AM", 1090.000),
+        ],
+    ),
+    (
+        "Deniz & Uydu",
+        [
+            ("Marine VHF (Deniz / Ch 16)", 156.0, 162.0, 25_000, "NFM", 156.800),
+            ("AIS Gemi Takip", 161.5, 162.5, 10_000, "NFM", 161.975),
+            ("Demiryolu / Lojistik VHF", 160.0, 162.5, 10_000, "NFM", None),
+            ("NOAA Hava Uyduları (APT)", 137.0, 138.0, 10_000, "WFM", 137.100),
+            ("ISS / Amatör Uydu", 145.5, 146.1, 5_000, "NFM", 145.800),
+        ],
+    ),
+    (
+        "Yayın & ISM",
+        [
+            ("FM Radyo (87.5–108)", 87.5, 108.0, 100_000, "WFM", None),
+            ("ISM 433 (Kumanda / IoT)", 430.0, 440.0, 50_000, "AM", 433.920),
+            ("ISM 868 / LoRa (AB)", 863.0, 870.0, 50_000, "NFM", 868.100),
+            ("ISM 915 / LoRa (ABD)", 902.0, 928.0, 100_000, "NFM", 915.000),
+            ("GSM 900", 925.0, 960.0, 200_000, "NFM", None),
+            ("Wi-Fi / ISM 2.4 GHz", 2400.0, 2483.5, 500_000, "WFM", None),
+            ("Wi-Fi / Drone 5.8 GHz", 5725.0, 5875.0, 1_000_000, "WFM", None),
+            ("Geniş Tarama (1–6 GHz)", 1.0, 6000.0, 2_000_000, "NFM", None),
+        ],
+    ),
+]
+
 
 @dataclass
 class HackRFDevice:

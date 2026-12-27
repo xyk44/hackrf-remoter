@@ -235,11 +235,8 @@ def resample_to_width(values: np.ndarray, width: int) -> np.ndarray:
         return values.astype(np.float32, copy=False)
     if values.size > width:
         edges = np.linspace(0, values.size, width + 1, dtype=np.int64)
-        out = np.empty(width, dtype=np.float32)
-        for i in range(width):
-            s, e = edges[i], edges[i + 1]
-            out[i] = float(np.max(values[s:e])) if e > s else float(values[min(s, values.size - 1)])
-        return out
+        starts = np.minimum(edges[:-1], values.size - 1)
+        return np.maximum.reduceat(values, starts).astype(np.float32, copy=False)
     xp = np.linspace(0.0, 1.0, values.size)
     x = np.linspace(0.0, 1.0, width)
     return np.interp(x, xp, values).astype(np.float32)

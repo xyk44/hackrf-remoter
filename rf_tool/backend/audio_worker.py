@@ -74,6 +74,7 @@ class AudioDemodWorker(QThread):
         spec_freqs = np.linspace(self.freq_mhz - 1.0, self.freq_mhz + 1.0, 512, dtype=np.float64)
         bw = 0.09 if self.demod_mode == "WFM" else 0.025
         chunk_idx = 0
+        last_spec_ts = 0.0
 
         while not self._stop_event.is_set():
             t = (np.arange(chunk_samples, dtype=np.float64) + t_idx) / self.AUDIO_RATE
@@ -95,18 +96,21 @@ class AudioDemodWorker(QThread):
             pcm = np.clip((sig + noise) * 32767.0, -32767.0, 32767.0).astype(np.int16)
             self.pcm_ready.emit(pcm.tobytes())
 
-            powers = -90.0 + rng.normal(0.0, 2.0, size=512).astype(np.float32)
-            dist = (spec_freqs - self.freq_mhz) / bw
-            amp = 38.0 + 4.0 * np.sin(chunk_idx * 0.25)
-            powers += (amp * np.exp(-0.5 * dist * dist)).astype(np.float32)
-            self.frame_ready.emit(
-                SpectrumFrame(
-                    freqs_mhz=spec_freqs,
-                    powers_db=powers,
-                    timestamp=time.time(),
-                    source="sim",
+            now_ts = time.monotonic()
+            if now_ts - last_spec_ts >= 0.08:
+                last_spec_ts = now_ts
+                powers = -90.0 + rng.normal(0.0, 2.0, size=512).astype(np.float32)
+                dist = (spec_freqs - self.freq_mhz) / bw
+                amp = 38.0 + 4.0 * np.sin(chunk_idx * 0.25)
+                powers += (amp * np.exp(-0.5 * dist * dist)).astype(np.float32)
+                self.frame_ready.emit(
+                    SpectrumFrame(
+                        freqs_mhz=spec_freqs,
+                        powers_db=powers,
+                        timestamp=time.time(),
+                        source="sim",
+                    )
                 )
-            )
 
             self._stop_event.wait(0.048)
 
@@ -163,6 +167,7 @@ class AudioDemodWorker(QThread):
             dtype=np.float64,
         )
         chunk_idx = 0
+        last_spec_ts = 0.0
 
         try:
             stdout = self._proc.stdout
@@ -183,16 +188,19 @@ class AudioDemodWorker(QThread):
                 )
                 if pcm:
                     self.pcm_ready.emit(pcm)
-                psd = iq_bytes_to_psd_db(buf, fft_size, window)
-                if psd is not None:
-                    self.frame_ready.emit(
-                        SpectrumFrame(
-                            freqs_mhz=spec_freqs,
-                            powers_db=psd,
-                            timestamp=time.time(),
-                            source="iq",
+                now_ts = time.monotonic()
+                if now_ts - last_spec_ts >= 0.08:
+                    last_spec_ts = now_ts
+                    psd = iq_bytes_to_psd_db(buf, fft_size, window)
+                    if psd is not None:
+                        self.frame_ready.emit(
+                            SpectrumFrame(
+                                freqs_mhz=spec_freqs,
+                                powers_db=psd,
+                                timestamp=time.time(),
+                                source="iq",
+                            )
                         )
-                    )
         finally:
             if self._proc is not None:
                 if self._proc.poll() is None:

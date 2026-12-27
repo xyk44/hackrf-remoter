@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from backend.adsb_decoder import ADSBWorker
 from backend.audio_worker import AudioDemodWorker
 from backend.dsp import export_spectrum_csv, export_spectrum_json
 from backend.hackrf_driver import (
@@ -46,6 +48,7 @@ from backend.hackrf_driver import (
     probe_hackrf_devices,
 )
 from backend.models import (
+    BAND_CATEGORIES,
     BAND_PRESETS,
     HackRFDevice,
     RFConfig,
@@ -54,6 +57,7 @@ from backend.models import (
 )
 from scripting.engine import ScriptWorker, SharedRFState
 from .active_freqs_widget import ActiveFreqsWidget
+from .adsb_widget import ADSBWidget
 from .foxhunting_widget import FoxhuntingWidget
 from .script_widget import ScriptWidget
 from .spectrum_widget import SpectrumWidget
@@ -96,6 +100,13 @@ class IQCaptureDialog(QDialog):
         btns.rejected.connect(self.reject)
         layout.addRow(btns)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        p = self.parentWidget()
+        if p is not None:
+            center = p.window().frameGeometry().center()
+            self.move(center.x() - self.width() // 2, center.y() - self.height() // 2)
+
 
 class MainWindow(QMainWindow):
 
@@ -118,9 +129,11 @@ class MainWindow(QMainWindow):
         self.script_worker: Optional[ScriptWorker] = None
         self.iq_worker: Optional[IQCaptureWorker] = None
         self.audio_worker: Optional[AudioDemodWorker] = None
+        self.adsb_worker: Optional[ADSBWorker] = None
         self.audio_sink: Optional[QAudioSink] = None
         self.audio_io: Optional[QIODevice] = None
         self._last_trigger_ts: float = 0.0
+        self._last_gui_frame_ts: float = 0.0
         self._iq_silent: bool = False
 
         self._restart_timer = QTimer(self)
@@ -214,6 +227,13 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.spectrum_widget = SpectrumWidget()
+        self.adsb_widget = ADSBWidget()
+        self.adsb_widget.back_to_spectrum_requested.connect(self._exit_adsb_mode)
+        self.adsb_widget.reference_changed.connect(self._on_adsb_ref_changed)
+        self.adsb_widget.sim_toggled.connect(lambda _c: self._enter_adsb_mode() if self.left_stack.currentWidget() is self.adsb_widget else None)
+        self.left_stack = QStackedWidget()
+        self.left_stack.addWidget(self.spectrum_widget)
+        self.left_stack.addWidget(self.adsb_widget)
         self.script_widget = ScriptWidget(self.scripts_dir)
         self.foxhunting_widget = FoxhuntingWidget()
         self.terminal_widget = TerminalWidget()
@@ -233,22 +253,23 @@ class MainWindow(QMainWindow):
         ws_bar.addWidget(self.toggle_panel_btn)
 
         ws_bar.addSpacing(8)
-        ws_bar.addWidget(QLabel("Düzen:"))
-        self.layout_h_btn = QPushButton("Yan Yana")
-        self.layout_v_btn = QPushButton("Üst / Alt")
-        self.layout_spec_btn = QPushButton("Sadece Spektrum")
-        self.layout_script_btn = QPushButton("Sadece Script")
-        for b, mode in (
-            (self.layout_h_btn, "h"),
-            (self.layout_v_btn, "v"),
-            (self.layout_spec_btn, "spec"),
-            (self.layout_script_btn, "script"),
+        self.layout_btn = QPushButton("Düzen: Yan Yana")
+        self.layout_btn.setFixedHeight(26)
+        layout_menu = QMenu(self.layout_btn)
+        self._layout_actions = {}
+        for label, mode in (
+            ("Yan Yana", "h"),
+            ("Üst / Alt", "v"),
+            ("Sadece Spektrum", "spec"),
+            ("Sadece Script", "script"),
         ):
-            b.setCheckable(True)
-            b.setFixedHeight(26)
-            b.clicked.connect(lambda _=False, m=mode: self._set_workspace_layout(m))
-            ws_bar.addWidget(b)
-        self.layout_h_btn.setChecked(True)
+            act = layout_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(mode == "h")
+            act.triggered.connect(lambda _=False, m=mode: self._set_workspace_layout(m))
+            self._layout_actions[mode] = (act, label)
+        self.layout_btn.setMenu(layout_menu)
+        ws_bar.addWidget(self.layout_btn)
         ws_bar.addStretch(1)
         self.toggle_freqs_btn = QPushButton("◨ Aktif Frekanslar")
         self.toggle_freqs_btn.setCheckable(True)
@@ -259,7 +280,7 @@ class MainWindow(QMainWindow):
         ws_layout.addLayout(ws_bar)
 
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.workspace_splitter.addWidget(self.spectrum_widget)
+        self.workspace_splitter.addWidget(self.left_stack)
         self.workspace_splitter.addWidget(self.script_widget)
         self.workspace_splitter.setStretchFactor(0, 3)
         self.workspace_splitter.setStretchFactor(1, 2)
@@ -360,6 +381,7 @@ class MainWindow(QMainWindow):
         self.start_spin.setRange(1.0, 5999.0)
         self.start_spin.setDecimals(2)
         self.start_spin.setSuffix(" MHz")
+        self.start_spin.setKeyboardTracking(False)
         self.start_spin.setValue(87.5)
         self.start_spin.valueChanged.connect(self._on_start_freq_changed)
 
@@ -367,6 +389,7 @@ class MainWindow(QMainWindow):
         self.stop_spin.setRange(2.0, 6000.0)
         self.stop_spin.setDecimals(2)
         self.stop_spin.setSuffix(" MHz")
+        self.stop_spin.setKeyboardTracking(False)
         self.stop_spin.setValue(108.0)
         self.stop_spin.valueChanged.connect(self._on_stop_freq_changed)
 
@@ -398,6 +421,7 @@ class MainWindow(QMainWindow):
         self.center_spin.setRange(1.0, 6000.0)
         self.center_spin.setDecimals(3)
         self.center_spin.setSuffix(" MHz")
+        self.center_spin.setKeyboardTracking(False)
         self.center_spin.setValue(100.0)
         self.center_spin.valueChanged.connect(self._on_setting_changed)
 
@@ -425,15 +449,23 @@ class MainWindow(QMainWindow):
 
         ff.addWidget(self.freq_stack)
 
-        preset_lbl = QLabel("Hızlı Bantlar:")
+        preset_lbl = QLabel("Hızlı Bantlar (Kategorili):")
         preset_lbl.setStyleSheet("color: #93a4b7; font-size: 11px;")
         ff.addWidget(preset_lbl)
         pg_grid = QGridLayout()
         pg_grid.setSpacing(4)
-        for i, (name, lo, hi, bw) in enumerate(BAND_PRESETS):
-            b = QPushButton(name)
+        for i, (cat_name, items) in enumerate(BAND_CATEGORIES):
+            b = QPushButton(cat_name)
             b.setObjectName("presetBtn")
-            b.clicked.connect(lambda _=False, a=lo, z=hi, w=bw: self._apply_band_preset(a, z, w))
+            menu = QMenu(b)
+            for item_name, lo, hi, bw, demod, marker_f in items:
+                act = menu.addAction(f"{item_name}  ({lo:g}–{hi:g} MHz)")
+                act.triggered.connect(
+                    lambda _=False, a=lo, z=hi, w=bw, d=demod, m=marker_f, lbl=item_name: self._apply_band_preset(
+                        a, z, w, demod_mode=d, marker_mhz=m, label=lbl
+                    )
+                )
+            b.setMenu(menu)
             pg_grid.addWidget(b, i // 2, i % 2)
         ff.addLayout(pg_grid)
         layout.addWidget(freq_box)
@@ -722,31 +754,28 @@ class MainWindow(QMainWindow):
             self.start_acquisition()
 
     def _set_workspace_layout(self, mode: str) -> None:
-        for btn, key in (
-            (self.layout_h_btn, "h"),
-            (self.layout_v_btn, "v"),
-            (self.layout_spec_btn, "spec"),
-            (self.layout_script_btn, "script"),
-        ):
-            btn.setChecked(key == mode)
+        for key, (act, label) in self._layout_actions.items():
+            act.setChecked(key == mode)
+            if key == mode:
+                self.layout_btn.setText(f"Düzen: {label}")
 
         if mode == "h":
             self.workspace_splitter.setOrientation(Qt.Orientation.Horizontal)
-            self.spectrum_widget.setVisible(True)
+            self.left_stack.setVisible(True)
             self.script_widget.setVisible(True)
             total = max(self.workspace_splitter.width(), 1000)
             self.workspace_splitter.setSizes([int(total * 0.58), int(total * 0.42)])
         elif mode == "v":
             self.workspace_splitter.setOrientation(Qt.Orientation.Vertical)
-            self.spectrum_widget.setVisible(True)
+            self.left_stack.setVisible(True)
             self.script_widget.setVisible(True)
             total = max(self.workspace_splitter.height(), 700)
             self.workspace_splitter.setSizes([int(total * 0.58), int(total * 0.42)])
         elif mode == "spec":
-            self.spectrum_widget.setVisible(True)
+            self.left_stack.setVisible(True)
             self.script_widget.setVisible(False)
         elif mode == "script":
-            self.spectrum_widget.setVisible(False)
+            self.left_stack.setVisible(False)
             self.script_widget.setVisible(True)
 
     def current_config(self) -> RFConfig:
@@ -855,7 +884,15 @@ class MainWindow(QMainWindow):
         self.vga_val.setText(f"{self.vga_slider.value() * 2} dB")
         self._on_setting_changed()
 
-    def _apply_band_preset(self, lo: float, hi: float, bin_hz: int) -> None:
+    def _apply_band_preset(
+        self,
+        lo: float,
+        hi: float,
+        bin_hz: int,
+        demod_mode: Optional[str] = None,
+        marker_mhz: Optional[float] = None,
+        label: str = "",
+    ) -> None:
         was_running = self.acq_worker is not None and self.acq_worker.isRunning()
         self._restart_timer.stop()
         if self.mode_combo.currentData() == "iq":
@@ -876,9 +913,81 @@ class MainWindow(QMainWindow):
             self.start_spin.blockSignals(False)
             self.stop_spin.blockSignals(False)
             self.bin_combo.blockSignals(False)
+        if demod_mode:
+            d_idx = self.active_freqs_widget.demod_combo.findText(demod_mode)
+            if d_idx >= 0:
+                self.active_freqs_widget.demod_combo.setCurrentIndex(d_idx)
+        if marker_mhz is not None:
+            self.spectrum_widget.clear_markers()
+            self.spectrum_widget.add_marker(marker_mhz, label=f"{marker_mhz:g} MHz ({label})")
+        if label:
+            self.statusBar().showMessage(f"Bant seçildi: {label} ({lo:g}–{hi:g} MHz)")
         self._sync_command_preview()
+        if "ADS-B" in label or (abs(lo - 1088.0) < 0.1 and abs(hi - 1092.0) < 0.1):
+            self._enter_adsb_mode()
+            return
+        if self.left_stack.currentWidget() is self.adsb_widget:
+            self._exit_adsb_mode()
         if was_running:
             self.restart_acquisition()
+
+    def _enter_adsb_mode(self) -> None:
+        self.stop_acquisition()
+        self._stop_adsb_worker()
+        self.tabs.setCurrentWidget(self.workspace_tab)
+        self.left_stack.setCurrentWidget(self.adsb_widget)
+        self.adsb_widget.clear_aircraft()
+        self.adsb_widget.set_packet_count(0)
+
+        cfg = self.current_config()
+        if self.adsb_widget.sim_chk.isChecked():
+            cfg = RFConfig(mode="sim")
+        worker = ADSBWorker(
+            cfg,
+            ref_lat=self.adsb_widget.lat_spin.value(),
+            ref_lon=self.adsb_widget.lon_spin.value(),
+            parent=self,
+        )
+        worker.aircraft_updated.connect(self.adsb_widget.update_aircraft)
+        worker.packet_count_changed.connect(self.adsb_widget.set_packet_count)
+        worker.log_message.connect(self.terminal_widget.append_log)
+        worker.command_changed.connect(self.terminal_widget.set_command)
+        worker.finished_with_error.connect(lambda m: self.statusBar().showMessage(m))
+        self.adsb_worker = worker
+        worker.start()
+
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self._set_badge("sim" if cfg.mode == "sim" else "ok", "ADS-B 1090 MHz")
+        self.statusBar().showMessage("ADS-B 1090 MHz uçuş haritası aktif.")
+
+    def _exit_adsb_mode(self) -> None:
+        self._stop_adsb_worker()
+        self.left_stack.setCurrentWidget(self.spectrum_widget)
+        self.start_btn.setEnabled(True)
+        self.stop_btn.setEnabled(self.acq_worker is not None and self.acq_worker.isRunning())
+        if self.devices:
+            self._set_badge("ok", f"HackRF Bağlı ({len(self.devices)})")
+        else:
+            self._set_badge("off", "Hazır")
+
+    def _stop_adsb_worker(self) -> None:
+        worker = self.adsb_worker
+        self.adsb_worker = None
+        if worker is not None:
+            try:
+                worker.aircraft_updated.disconnect(self.adsb_widget.update_aircraft)
+            except (RuntimeError, TypeError):
+                pass
+            if worker.isRunning():
+                worker.stop()
+                if not worker.wait(700):
+                    worker.terminate()
+                    worker.wait(200)
+
+    def _on_adsb_ref_changed(self, lat: float, lon: float) -> None:
+        if self.adsb_worker is not None and self.adsb_worker.isRunning():
+            self.adsb_worker.set_reference(lat, lon)
 
     def _apply_trace_options(self) -> None:
         k = self.smooth_slider.value()
@@ -930,6 +1039,8 @@ class MainWindow(QMainWindow):
         self.conn_badge.style().polish(self.conn_badge)
 
     def start_acquisition(self) -> None:
+        if self.left_stack.currentWidget() is self.adsb_widget:
+            self._exit_adsb_mode()
         if self.acq_worker is not None and self.acq_worker.isRunning():
             return
         if self.iq_worker is not None and self.iq_worker.isRunning():
@@ -965,6 +1076,7 @@ class MainWindow(QMainWindow):
         self._restart_timer.stop()
         self.foxhunting_widget.stop_audio()
         self._stop_audio_playback()
+        self._stop_adsb_worker()
         worker = self.acq_worker
         self.acq_worker = None
         if worker is not None:
@@ -993,6 +1105,10 @@ class MainWindow(QMainWindow):
 
     def _on_frame_ready(self, frame: SpectrumFrame) -> None:
         self.shared_state.set_frame(frame)
+        now = time.monotonic()
+        if now - self._last_gui_frame_ts < 0.045:
+            return
+        self._last_gui_frame_ts = now
         if self.tabs.currentWidget() is self.workspace_tab:
             self.spectrum_widget.update_frame(frame)
             disp_f = self.spectrum_widget.tracker.freqs_mhz
@@ -1322,6 +1438,7 @@ class MainWindow(QMainWindow):
             self.iq_worker.stop()
             self.iq_worker.wait(2000)
         self._stop_audio_playback()
+        self._stop_adsb_worker()
         self.foxhunting_widget.stop_audio()
         self.stop_acquisition()
         super().closeEvent(event)

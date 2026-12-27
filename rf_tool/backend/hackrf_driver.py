@@ -338,7 +338,7 @@ class AcquisitionWorker(QThread):
         start_hz = self.config.start_mhz * 1e6
         stop_hz = self.config.stop_mhz * 1e6
         bw_hz = float(self.config.bin_width_hz)
-        num_bins = max(64, min(20000, int(round((stop_hz - start_hz) / bw_hz))))
+        num_bins = max(64, min(4096, int(round((stop_hz - start_hz) / bw_hz))))
         freqs_mhz = np.linspace(self.config.start_mhz, self.config.stop_mhz, num_bins, dtype=np.float64)
         grid = np.full(num_bins, -100.0, dtype=np.float32)
         filled = np.zeros(num_bins, dtype=bool)
@@ -373,7 +373,7 @@ class AcquisitionWorker(QThread):
                 if last_hz_low is not None and hz_low < last_hz_low:
                     sweep_seen = True
                     now = time.monotonic()
-                    if now - last_emit >= 0.04:
+                    if now - last_emit >= 0.055:
                         out_p = grid.copy()
                         if not np.all(filled):
                             valid_med = float(np.median(out_p[filled])) if np.any(filled) else -95.0

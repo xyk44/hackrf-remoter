@@ -119,8 +119,9 @@ QPushButton#runScriptBtn:hover {
     background-color: #16a34a;
 }
 QPushButton#presetBtn {
-    padding: 4px 6px;
-    font-size: 11px;
+    padding: 6px 8px;
+    font-size: 13px;
+    font-weight: 600;
     background-color: #19222e;
 }
 

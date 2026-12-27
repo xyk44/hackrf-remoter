@@ -12,6 +12,7 @@ dist/
 
 # Captures & Generated RF Data
 captures/
+map_cache/
 *.iq
 *.cs8
 *.raw
